@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IconCheck } from "../studio/icons";
 import { finishTake, usePlayer, useRecorder } from "./audio";
 import { LevelMeter, PlayButton, RecordButton, seconds } from "./controls";
@@ -19,25 +19,34 @@ function readMicDevice(): string {
   }
 }
 
-function useInputDevices(enabled: boolean): {
-  devices: { id: string; name: string }[];
-  loaded: boolean;
-} {
+function useInputDevices(
+  enabled: boolean,
+  selectedDeviceId: string,
+  onMissingDevice: () => void,
+): { devices: { id: string; name: string }[]; loaded: boolean } {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const selectedDeviceRef = useRef(selectedDeviceId);
+  const onMissingDeviceRef = useRef(onMissingDevice);
+  selectedDeviceRef.current = selectedDeviceId;
+  onMissingDeviceRef.current = onMissingDevice;
+
   useEffect(() => {
     if (!enabled) return;
     const media = navigator.mediaDevices;
-    if (!media?.enumerateDevices) {
-      setLoaded(true);
-      return;
-    }
+    if (!media?.enumerateDevices) return;
     let live = true;
     const refresh = () => {
       void media.enumerateDevices().then((all) => {
         if (!live) return;
-        setDevices(all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default"));
+        const inputs = all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default");
+        setDevices(inputs);
         setLoaded(true);
+        const selected = selectedDeviceRef.current;
+        if (selected && !inputs.some((device) => device.deviceId === selected)) {
+          // Run from the async enumeration result, not synchronously in the effect.
+          onMissingDeviceRef.current();
+        }
       }).catch(() => {
         if (live) setLoaded(true);
       });
@@ -77,31 +86,16 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
   onTrain?: () => void;
 }) {
   const [deviceId, setDeviceId] = useState(readMicDevice);
-  const rec = useRecorder(true, deviceId);
-  const { devices, loaded: devicesLoaded } = useInputDevices(rec.state === "ready");
-
-  useEffect(() => {
-    if (rec.deviceFallback && deviceId) {
-      setDeviceId("");
-      try {
-        localStorage.setItem(VOICE_LAB_MIC_DEVICE, "");
-      } catch {
-        /* Keep the system-default selection for this session. */
-      }
-    }
-  }, [rec.deviceFallback, deviceId]);
-
-  useEffect(() => {
-    if (!devicesLoaded || !deviceId) return;
-    if (devices.some((device) => device.id === deviceId)) return;
-    // A saved input may have been unplugged since the last Voice Lab session.
+  const resetMicDevice = useCallback(() => {
     setDeviceId("");
     try {
       localStorage.setItem(VOICE_LAB_MIC_DEVICE, "");
     } catch {
       /* Keep the system-default selection for this session. */
     }
-  }, [devices, devicesLoaded, deviceId]);
+  }, []);
+  const rec = useRecorder(true, deviceId, resetMicDevice);
+  const { devices } = useInputDevices(rec.state === "ready", deviceId, resetMicDevice);
   const player = usePlayer();
   const [picked, setPicked] = useState<number | null>(null);
   const list = lines ?? [];
