@@ -19,17 +19,31 @@ function readMicDevice(): string {
   }
 }
 
-function useInputDevices(): { id: string; name: string }[] {
+function useInputDevices(enabled: boolean): {
+  devices: { id: string; name: string }[];
+  loaded: boolean;
+} {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
+    if (!enabled) return;
     const media = navigator.mediaDevices;
-    if (!media?.enumerateDevices) return;
+    if (!media?.enumerateDevices) {
+      setLoaded(true);
+      return;
+    }
     let live = true;
     const refresh = () => {
       void media.enumerateDevices().then((all) => {
-        if (live) setDevices(all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default"));
-      }).catch(() => undefined);
+        if (!live) return;
+        setDevices(all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default"));
+        setLoaded(true);
+      }).catch(() => {
+        if (live) setLoaded(true);
+      });
     };
+    // Enumerate after the recorder has opened and the browser has granted mic access,
+    // when device labels and the real input list are available.
     refresh();
     media.addEventListener?.("devicechange", refresh);
     window.addEventListener("focus", refresh);
@@ -38,11 +52,14 @@ function useInputDevices(): { id: string; name: string }[] {
       media.removeEventListener?.("devicechange", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, []);
-  return [{ id: "", name: "System default" }, ...devices.map((device, index) => ({
-    id: device.deviceId,
-    name: device.label || "Microphone " + (index + 1),
-  }))];
+  }, [enabled]);
+  return {
+    devices: [{ id: "", name: "System default" }, ...devices.map((device, index) => ({
+      id: device.deviceId,
+      name: device.label || "Microphone " + (index + 1),
+    }))],
+    loaded,
+  };
 }
 
 
@@ -60,8 +77,31 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
   onTrain?: () => void;
 }) {
   const [deviceId, setDeviceId] = useState(readMicDevice);
-  const devices = useInputDevices();
   const rec = useRecorder(true, deviceId);
+  const { devices, loaded: devicesLoaded } = useInputDevices(rec.state === "ready");
+
+  useEffect(() => {
+    if (rec.deviceFallback && deviceId) {
+      setDeviceId("");
+      try {
+        localStorage.setItem(VOICE_LAB_MIC_DEVICE, "");
+      } catch {
+        /* Keep the system-default selection for this session. */
+      }
+    }
+  }, [rec.deviceFallback, deviceId]);
+
+  useEffect(() => {
+    if (!devicesLoaded || !deviceId) return;
+    if (devices.some((device) => device.id === deviceId)) return;
+    // A saved input may have been unplugged since the last Voice Lab session.
+    setDeviceId("");
+    try {
+      localStorage.setItem(VOICE_LAB_MIC_DEVICE, "");
+    } catch {
+      /* Keep the system-default selection for this session. */
+    }
+  }, [devices, devicesLoaded, deviceId]);
   const player = usePlayer();
   const [picked, setPicked] = useState<number | null>(null);
   const list = lines ?? [];
