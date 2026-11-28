@@ -32,9 +32,11 @@ function useInputDevices(): { id: string; name: string }[] {
     };
     refresh();
     media.addEventListener?.("devicechange", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       live = false;
       media.removeEventListener?.("devicechange", refresh);
+      window.removeEventListener("focus", refresh);
     };
   }, []);
   return [{ id: "", name: "System default" }, ...devices.map((device, index) => ({

@@ -45,6 +45,7 @@ export class ClipRecorder {
 
   private async doOpen(deviceId: string, generation: number) {
     const ctx = new AudioContext();
+    let openedStream: MediaStream | undefined;
     try {
       await ctx.audioWorklet.addModule(workletUrl);
       this.rate = Math.min(CLIP_RATE, ctx.sampleRate);
@@ -73,6 +74,7 @@ export class ClipRecorder {
           await ctx.close();
           return;
         }
+        openedStream = stream;
         this.stream = stream;
         const src = ctx.createMediaStreamSource(stream);
         src.connect(node);
@@ -87,8 +89,8 @@ export class ClipRecorder {
       if (ctx.state === "suspended") await ctx.resume();
       this.ctx = ctx;
     } catch (e) {
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = undefined;
+      openedStream?.getTracks().forEach((track) => track.stop());
+      if (this.stream === openedStream) this.stream = undefined;
       void ctx.close();
       throw e;
     }
