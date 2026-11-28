@@ -178,16 +178,36 @@ export function useRecorder(active: boolean, deviceId = "") {
   const [opened, setOpened] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string>();
+  const [deviceFallback, setDeviceFallback] = useState(false);
   const [level, setLevel] = useState({ rms: 0, peak: 0 });
 
   useEffect(() => {
     if (!active) return;
     let live = true;
+    setDeviceFallback(false);
     rec.listen((rms, peak) => live && setLevel({ rms, peak }));
-    rec.open(deviceId).then(
-      () => live && (setOpened(true), setError(undefined)),
-      (e: unknown) => live && setError(micError(e)),
-    );
+    const openRecorder = async () => {
+      try {
+        await rec.open(deviceId);
+      } catch (e) {
+        const name = (e as { name?: string })?.name;
+        const missingSavedDevice = Boolean(deviceId) &&
+          (name === "NotFoundError" || name === "OverconstrainedError");
+        if (!missingSavedDevice) throw e;
+
+        // The saved device is no longer available. Retry with the system default
+        // rather than leaving Voice Lab stuck in an error state.
+        await rec.open("");
+        if (live) setDeviceFallback(true);
+      }
+      if (live) {
+        setOpened(true);
+        setError(undefined);
+      }
+    };
+    void openRecorder().catch((e: unknown) => {
+      if (live) setError(micError(e));
+    });
     return () => {
       live = false;
       rec.listen(undefined);
@@ -210,7 +230,7 @@ export function useRecorder(active: boolean, deviceId = "") {
   }, [rec]);
 
   const state: RecorderState = error ? "error" : recording ? "recording" : opened ? "ready" : "closed";
-  return { state, error, level, start, stop, fake: fakeMicWanted() };
+  return { state, error, level, start, stop, fake: fakeMicWanted(), deviceFallback };
 }
 
 function micError(e: unknown): string {
