@@ -387,7 +387,7 @@ export class StageRuntime {
       }));
 
       let draining = false;
-      const confirmationPoll = window.setInterval(async () => {
+      const drainConfirmations = async () => {
         if (draining) return;
         draining = true;
         try {
@@ -405,9 +405,14 @@ export class StageRuntime {
         } finally {
           draining = false;
         }
-      }, 100);
+      };
 
-      this.subs.add(() => window.clearInterval(confirmationPoll));
+      // A Rust-side ping wakes Stage immediately after a decision is queued.
+      this.subs.add(listen("confirm://decisions-waiting", () => void drainConfirmations()));
+      // Recover from a missed event without keeping a 10 Hz idle poll running.
+      const confirmationFallback = window.setInterval(() => void drainConfirmations(), 5000);
+      this.subs.add(() => window.clearInterval(confirmationFallback));
+      void drainConfirmations();
       this.subs.add(listen("core://hello", () => void emit("core://status", this.coreStatus)));
       this.subs.add(listen("hotkey://panic", () => {
         this.bargeIn("ui");
