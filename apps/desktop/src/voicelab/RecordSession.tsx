@@ -9,6 +9,41 @@ import type { SendOp } from "./VoiceLab";
 
 const langTag: Record<string, string> = { en: "English", hi: "हिंदी", hinglish: "Hinglish" };
 
+const VOICE_LAB_MIC_DEVICE = "hikari.voiceLab.micDevice";
+
+function readMicDevice(): string {
+  try {
+    return localStorage.getItem(VOICE_LAB_MIC_DEVICE) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function useInputDevices(): { id: string; name: string }[] {
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    let live = true;
+    const refresh = () => {
+      void media.enumerateDevices().then((all) => {
+        if (live) setDevices(all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default"));
+      }).catch(() => undefined);
+    };
+    refresh();
+    media.addEventListener?.("devicechange", refresh);
+    return () => {
+      live = false;
+      media.removeEventListener?.("devicechange", refresh);
+    };
+  }, []);
+  return [{ id: "", name: "System default" }, ...devices.map((device, index) => ({
+    id: device.deviceId,
+    name: device.label || "Microphone " + (index + 1),
+  }))];
+}
+
+
 /**
  * The recording session: one script line at a time, record → check → send (`clip.saved`, base64 WAV). Takes the UI
  * can tell are bad (too short, too quiet, clipped) aren't sent; the core may still reject a take (`clip.ack`).
@@ -22,7 +57,9 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
   setTake: (lineId: string, take: Take) => void;
   onTrain?: () => void;
 }) {
-  const rec = useRecorder(true);
+  const [deviceId, setDeviceId] = useState(readMicDevice);
+  const devices = useInputDevices();
+  const rec = useRecorder(true, deviceId);
   const player = usePlayer();
   const [picked, setPicked] = useState<number | null>(null);
   const list = lines ?? [];
@@ -113,6 +150,25 @@ export function RecordSession({ voice, lines, takes, sendOp, setTake, onTrain }:
       </div>
       <div className="vl-controls-sub">
         <LevelMeter rms={rec.level.rms} peak={rec.level.peak} live={rec.state === "ready" || recording} />
+        <label className="vl-mic-picker">
+          <span>Microphone</span>
+          <select
+            aria-label="Voice Lab microphone"
+            value={deviceId}
+            disabled={recording}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              setDeviceId(next);
+              try {
+                localStorage.setItem(VOICE_LAB_MIC_DEVICE, next);
+              } catch {
+                /* Keep the selection for this session when storage is unavailable. */
+              }
+            }}
+          >
+            {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
+          </select>
+        </label>
         {take?.url && !recording && (
           <PlayButton label={`Take ${take.take}${take.durationMs ? ` · ${seconds(take.durationMs)}` : ""}`} playing={player.playing === line.id}
             onPlay={() => player.play(line.id, { url: take.url })} onStop={player.stop} />
