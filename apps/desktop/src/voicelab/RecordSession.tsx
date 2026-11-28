@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { IconCheck } from "../studio/icons";
 import { finishTake, usePlayer, useRecorder } from "./audio";
 import { LevelMeter, PlayButton, RecordButton, seconds } from "./controls";
@@ -26,11 +26,6 @@ function useInputDevices(
 ): { devices: { id: string; name: string }[]; loaded: boolean } {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const selectedDeviceRef = useRef(selectedDeviceId);
-  const onMissingDeviceRef = useRef(onMissingDevice);
-  selectedDeviceRef.current = selectedDeviceId;
-  onMissingDeviceRef.current = onMissingDevice;
-
   useEffect(() => {
     if (!enabled) return;
     const media = navigator.mediaDevices;
@@ -42,10 +37,9 @@ function useInputDevices(
         const inputs = all.filter((device) => device.kind === "audioinput" && device.deviceId && device.deviceId !== "default");
         setDevices(inputs);
         setLoaded(true);
-        const selected = selectedDeviceRef.current;
-        if (selected && !inputs.some((device) => device.deviceId === selected)) {
+        if (selectedDeviceId && !inputs.some((device) => device.deviceId === selectedDeviceId)) {
           // Run from the async enumeration result, not synchronously in the effect.
-          onMissingDeviceRef.current();
+          onMissingDevice();
         }
       }).catch(() => {
         if (live) setLoaded(true);
@@ -61,7 +55,7 @@ function useInputDevices(
       media.removeEventListener?.("devicechange", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [enabled]);
+  }, [enabled, selectedDeviceId, onMissingDevice]);
   return {
     devices: [{ id: "", name: "System default" }, ...devices.map((device, index) => ({
       id: device.deviceId,
