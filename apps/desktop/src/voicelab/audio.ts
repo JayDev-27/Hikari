@@ -173,20 +173,19 @@ export type RecorderState = "closed" | "ready" | "recording" | "error";
  * The window's one recorder, open while `active`. Level is reported ~20×/s for the meter.
  * Errors (permission denied, no device) come back as text for the UI.
  */
-export function useRecorder(active: boolean, deviceId = "") {
+export function useRecorder(active: boolean, deviceId = "", onDeviceFallback?: () => void) {
   const [rec] = useState(() => new ClipRecorder(fakeMicWanted()));
   const [opened, setOpened] = useState(false);
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string>();
-  const [deviceFallback, setDeviceFallback] = useState(false);
   const [level, setLevel] = useState({ rms: 0, peak: 0 });
 
   useEffect(() => {
     if (!active) return;
     let live = true;
-    setDeviceFallback(false);
     rec.listen((rms, peak) => live && setLevel({ rms, peak }));
     const openRecorder = async () => {
+      let usedSystemDefault = false;
       try {
         await rec.open(deviceId);
       } catch (e) {
@@ -198,9 +197,10 @@ export function useRecorder(active: boolean, deviceId = "") {
         // The saved device is no longer available. Retry with the system default
         // rather than leaving Voice Lab stuck in an error state.
         await rec.open("");
-        if (live) setDeviceFallback(true);
+        usedSystemDefault = true;
       }
       if (live) {
+        if (usedSystemDefault) onDeviceFallback?.();
         setOpened(true);
         setError(undefined);
       }
@@ -216,7 +216,7 @@ export function useRecorder(active: boolean, deviceId = "") {
       setRecording(false);
       setLevel({ rms: 0, peak: 0 });
     };
-  }, [active, rec, deviceId]);
+  }, [active, rec, deviceId, onDeviceFallback]);
 
   const start = useCallback(() => {
     if (!rec.isOpen) return false;
@@ -230,7 +230,7 @@ export function useRecorder(active: boolean, deviceId = "") {
   }, [rec]);
 
   const state: RecorderState = error ? "error" : recording ? "recording" : opened ? "ready" : "closed";
-  return { state, error, level, start, stop, fake: fakeMicWanted(), deviceFallback };
+  return { state, error, level, start, stop, fake: fakeMicWanted() };
 }
 
 function micError(e: unknown): string {
