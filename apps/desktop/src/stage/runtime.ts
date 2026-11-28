@@ -387,23 +387,33 @@ export class StageRuntime {
       }));
 
       let draining = false;
+      let drainAgain = false;
       const drainConfirmations = async () => {
-        if (draining) return;
+        if (draining) {
+          // Remember wake-ups received during an in-flight retrieval so they are
+          // not left waiting for the five-second recovery interval.
+          drainAgain = true;
+          return;
+        }
         draining = true;
         try {
-          const confirmations = await invoke<Array<{
-            callId: string;
-            approved: boolean;
-            via?: "click" | "voice";
-          }>>("take_tool_confirmations");
+          do {
+            drainAgain = false;
+            const confirmations = await invoke<Array<{
+              callId: string;
+              approved: boolean;
+              via?: "click" | "voice";
+            }>>("take_tool_confirmations");
 
-          for (const confirmation of confirmations) {
-            this.core.send("tool.confirm", confirmation);
-          }
+            for (const confirmation of confirmations) {
+              this.core.send("tool.confirm", confirmation);
+            }
+          } while (drainAgain);
         } catch (error) {
           console.error("Could not retrieve Confirm decisions:", error);
         } finally {
           draining = false;
+          if (drainAgain) void drainConfirmations();
         }
       };
 
