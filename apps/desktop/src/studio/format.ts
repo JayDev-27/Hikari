@@ -81,6 +81,7 @@ const IKI_EVERYDAY = ["wave", "nod", "head_tilt", "think_chin", "clap", "point",
  *  inward get think_chin-fold (hand to the chin); a clap needs Cheng Xiaoshi's clap-fold or Lu Guang's
  *  clap-palm-down, so Makima, Reze and Rize offer no Clap until their rigs have one. */
 const IKI_VARIANT_ONLY = new Set(["point", "cross_arms", "clap", "think_chin"]);
+const IKI_GENERIC_CLAP_RIGS = new Set(["makima", "reze", "rize"]);
 
 /** Iki: signatures, then the everyday gestures this rig performs (resolved per rig exactly as IkiAvatar does). */
 function ikiMoves(pack: CharacterPack, model: ModelInfo): string[] {
@@ -95,7 +96,9 @@ function ikiMoves(pack: CharacterPack, model: ModelInfo): string[] {
     const resolved = resolveGesture(name, params.ParamArmR?.max ?? 0, params.ParamElbowR?.min ?? 0, params.ParamElbowR?.max ?? 0, has);
     const gesture = GESTURES[resolved];
     if (!gesture) return false;
-    if (IKI_VARIANT_ONLY.has(name) && resolved === name) return false;
+    if (IKI_VARIANT_ONLY.has(name) && resolved === name) {
+      if (name !== "clap" || !IKI_GENERIC_CLAP_RIGS.has(pack.id)) return false;
+    }
     // The rig must declare what the gesture moves: every arm joint it bends, and at least something it turns.
     const moved = Object.keys(gesture.pose(0.5));
     return moved.filter((id) => /^Param(Arm|Elbow)[LR]$/.test(id)).every(has) && moved.some(has);

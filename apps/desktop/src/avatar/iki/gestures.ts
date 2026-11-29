@@ -65,7 +65,25 @@ export const GESTURES: Record<string, Gesture> = {
   shrug: { dur: 1.9, pose: (t) => { const e = envelope(t, 0.3, 0.35); return { ParamArmL: 9 * e, ParamArmR: 9 * e, ParamElbowL: 38 * e, ParamElbowR: 42 * e, ParamAngleZ: 7 * e, ParamAngleY: 3 * e }; } },
   /** Hands beat between slightly apart (elbows ~37°) and touching at the centre (~53°); past ~60° the forearms
    *  cross into an X instead of meeting. */
-  clap: { dur: 2.4, expression: "laugh", pose: (t) => { const e = envelope(t, 0.2, 0.25); const c = 0.5 + 0.5 * Math.sin(t * Math.PI * 9); return { ParamArmL: 3 * e, ParamArmR: 3 * e, ParamElbowL: (36 + 16 * c) * e, ParamElbowR: (38 + 16 * c) * e }; } },
+  /**
+   * Three deliberate palm-contact beats. The elbows open between beats and
+   * close to the calibrated contact angle together; timed playback prevents
+   * spring lag from making the hands miss each other.
+   */
+  clap: { dur: 2.4, timed: true, expression: "laugh", pose: (t) => {
+    const e = envelope(t, 0.2, 0.25);
+    const beat = [0.35, 0.5, 0.65].reduce(
+      (peak, at) => Math.max(peak, 1 - smoother(Math.abs(t - at) / 0.045)),
+      0,
+    );
+    const elbow = (37 + 16 * beat) * e;
+    return {
+      ParamArmL: 3 * e,
+      ParamArmR: 3 * e,
+      ParamElbowL: elbow,
+      ParamElbowR: elbow,
+    };
+  } },
   cross_arms: { dur: 3.4, pose: (t) => { const e = envelope(t, 0.2, 0.25); return { ParamElbowL: 84 * e, ParamElbowR: 88 * e, ParamArmL: -4 * e, ParamArmR: -3 * e, ParamAngleY: -3 * e, ParamAngleZ: 3 * e }; } },
   think_chin: { dur: 3.2, pose: (t) => { const e = envelope(t, 0.25, 0.25); return { ParamArmR: 5 * e, ParamElbowR: 86 * e, ParamArmL: -2 * e, ParamElbowL: 30 * e, ParamAngleZ: 6 * e, ParamAngleY: 5 * e, ParamAngleX: 6 * e }; } },
   facepalm: { dur: 2.6, pose: (t) => { const e = envelope(t, 0.25, 0.3); return { ParamArmR: 8 * e, ParamElbowR: 88 * e, ParamAngleY: -12 * e, ParamAngleZ: 4 * e }; } },
