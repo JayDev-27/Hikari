@@ -154,7 +154,16 @@ export class LipSyncEngine {
       wsum += w;
       for (const key of KEYS) acc[key] += w * (s.target.v[key] ?? 0);
     }
-    if (wsum < 1e-3) return;
+    if (wsum < 1e-3) {
+      // Do not leak the tiny partial sums into the reused target buffer.
+      // The previous implementation returned a fresh all-zero object here.
+      acc.aa = 0;
+      acc.ih = 0;
+      acc.ou = 0;
+      acc.ee = 0;
+      acc.oh = 0;
+      return;
+    }
     // Add a "rest" pseudo-segment so isolated short phonemes don't snap fully open.
     const rest = 0.15;
     const norm = (wsum + rest) / (1 - closure);
