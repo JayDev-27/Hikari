@@ -75,12 +75,15 @@ describe("LipSyncEngine", () => {
 
     const before = e.sample(1.05, 1 / 60);
     expect(before.aa).toBeGreaterThan(0);
+    // sample() returns a live, engine-owned buffer. Snapshot the value before
+    // the next sample mutates that same object.
+    const beforeAa = before.aa;
 
     // Sample 500 ms before the segment starts. This is outside blend()'s
     // 250 ms influence window, so wsum is exactly zero and the early return runs.
     const dt = 1 / 60;
     const after = e.sample(0.5, dt);
-    expect(after.aa).toBeCloseTo(before.aa * Math.exp(-dt / e.release), 8);
+    expect(after.aa).toBeCloseTo(beforeAa * Math.exp(-dt / e.release), 8);
     expect(after.ih).toBe(0);
     expect(after.ou).toBe(0);
     expect(after.ee).toBe(0);
