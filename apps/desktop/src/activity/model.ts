@@ -175,6 +175,14 @@ export interface Entry {
   durationMs?: number;
 }
 
+/** Elapsed time shown beside an Activity entry. Only running entries count live; all other
+ *  statuses use a recorded result duration (if one exists). */
+export function entryDuration(entry: Entry, now: number): number | undefined {
+  if (entry.status !== "running") return entry.durationMs;
+  const startedAt = entry.decision?.decision === "approved" ? (entry.decision.ts ?? entry.at) : entry.at;
+  return Math.max(0, now - startedAt);
+}
+
 export interface TimelineMark {
   kind: "panic" | "cleared";
   at: number;
