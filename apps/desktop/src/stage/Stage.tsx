@@ -111,7 +111,7 @@ export function Stage() {
       }}
       onDoubleClick={() => rt.current?.playMock()}
     >
-      <div className="bubble">{caption}</div>
+      <div className="bubble" role="status" aria-live="polite" aria-atomic="true">{caption}</div>
       {error && <div className="empty-slot">Couldn't load the model: {error}</div>}
       {emptySlot && (
         <div className="empty-slot slot-prompt" ref={slotRef} onMouseDown={(e) => e.stopPropagation()}>
