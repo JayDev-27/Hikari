@@ -27,7 +27,10 @@ interface Segment {
  */
 export class LipSyncEngine {
   private segs: Segment[] = [];
-  private cur: Visemes = { ...ZERO_VISEMES };
+  // These buffers are mutated in place by sample(); the returned visemes are a live view,
+  // not a snapshot. AvatarController.setVisemes keeps this reference between frames.
+  private readonly cur: Visemes = { ...ZERO_VISEMES };
+  private readonly target: Visemes = { ...ZERO_VISEMES };
   attack = 0.035; // s, time constant for opening
   release = 0.07; // s, time constant for closing
 
@@ -84,34 +87,57 @@ export class LipSyncEngine {
    * Visemes at audible time `t` (AudioContext seconds, already latency-compensated).
    * `energy` 0..1 normalised RMS of what is playing now; `dt` frame delta.
    */
+  /**
+   * Visemes at audible time `t` (AudioContext seconds, already latency-compensated).
+   * `energy` 0..1 normalised RMS of what is playing now; `dt` frame delta.
+   *
+   * The returned engine-owned object is reused and mutated by the next call.
+   * Copy it only when a caller needs to retain a stable snapshot.
+   */
   sample(t: number, dt: number, energy?: number, fallback?: Visemes): Visemes {
     // Forget segments well in the past.
     while (this.segs.length && this.segs[0].end < t - 0.5) this.segs.shift();
 
-    let target: Visemes;
-    if (this.segs.length) target = this.blend(t);
-    else if (fallback) target = fallback;
-    else target = ZERO_VISEMES;
+    const target = this.target;
+    if (this.segs.length) {
+      this.blend(t);
+    } else {
+      const source = fallback ?? ZERO_VISEMES;
+      target.aa = source.aa;
+      target.ih = source.ih;
+      target.ou = source.ou;
+      target.ee = source.ee;
+      target.oh = source.oh;
+    }
 
     if (energy !== undefined && this.segs.length) {
       // Jaw follows energy: scale openness 0.55..1.15 with loudness.
       const k = 0.55 + 0.6 * Math.min(1, energy);
-      target = scale(target, k);
+      target.aa *= k;
+      target.ih *= k;
+      target.ou *= k;
+      target.ee *= k;
+      target.oh *= k;
     }
 
-    // Attack/release envelopes per channel.
-    const out = { ...this.cur };
+    // Attack/release envelopes per channel, updating the same object each frame.
     for (const key of KEYS) {
-      const tau = target[key] > out[key] ? this.attack : this.release;
+      const current = this.cur[key];
+      const tau = target[key] > current ? this.attack : this.release;
       const a = 1 - Math.exp(-dt / tau);
-      out[key] += (target[key] - out[key]) * a;
+      this.cur[key] = current + (target[key] - current) * a;
     }
-    this.cur = out;
-    return out;
+    return this.cur;
   }
 
-  private blend(t: number): Visemes {
-    const acc: Visemes = { ...ZERO_VISEMES };
+  private blend(t: number): void {
+    // Reuse the target buffer instead of allocating an accumulator every frame.
+    const acc = this.target;
+    acc.aa = 0;
+    acc.ih = 0;
+    acc.ou = 0;
+    acc.ee = 0;
+    acc.oh = 0;
     let wsum = 0;
     // Bilabial closure gate: dominance blending alone lets neighbouring vowels
     // leak through, but lips must seal on m/b/p. Ramp in/out over ~20 ms.
@@ -132,17 +158,12 @@ export class LipSyncEngine {
       wsum += w;
       for (const key of KEYS) acc[key] += w * (s.target.v[key] ?? 0);
     }
-    if (wsum < 1e-3) return { ...ZERO_VISEMES };
+    if (wsum < 1e-3) return;
     // Add a "rest" pseudo-segment so isolated short phonemes don't snap fully open.
     const rest = 0.15;
     const norm = (wsum + rest) / (1 - closure);
     for (const key of KEYS) acc[key] /= norm;
-    return acc;
   }
-}
-
-function scale(v: Visemes, k: number): Visemes {
-  return { aa: v.aa * k, ih: v.ih * k, ou: v.ou * k, ee: v.ee * k, oh: v.oh * k };
 }
 
 /**
