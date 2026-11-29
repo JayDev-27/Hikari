@@ -41,6 +41,8 @@ export interface AvatarController {
   onHitChange?: (hit: string | null) => void;
   /** True while a gesture/reaction motion plays (beyond idle life). */
   isBusy?(): boolean;
+  /** Optional renderer-specific idle quality adjustment. */
+  setIdleRendering?(idle: boolean): void;
   /** Called once per frame by the stage loop with seconds since last frame. */
   update(dt: number): void;
   resize(width: number, height: number): void;

@@ -483,6 +483,7 @@ export class StageRuntime {
     }
     const a = this.avatar;
     if (!a) return;
+    a.setIdleRendering?.(tier === "idle");
 
     // Sample for when this frame is *displayed*, not rendered: a frame drawn now
     // reaches the screen about one frame interval later (next vsync). Measured

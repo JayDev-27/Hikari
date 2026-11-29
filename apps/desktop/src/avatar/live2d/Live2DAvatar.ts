@@ -8,6 +8,7 @@ import type { AvatarController, AvatarEvent, AvatarState, Visemes } from "../typ
 import { ZERO_VISEMES } from "../types";
 import { visemesToLive2D } from "../../lipsync/engine";
 import type { CharacterPack } from "../characters";
+import { live2dRenderResolution } from "./renderResolution";
 
 import { installPoseRig, type DrawableModel } from "./poseRig";
 import { lipSyncIds } from "./lipSyncIds";
@@ -58,6 +59,7 @@ export class Live2DAvatar implements AvatarController {
   private lastHit: string | null = null;
   private pixel = new Uint8Array(4);
   private destroyed = false;
+  private fullResolution = 1;
   /** Cleanup hook for things the loader attaches (e.g. ResizeObserver). */
   onDestroy?: () => void;
   onHitChange?: (hit: string | null) => void;
@@ -78,12 +80,13 @@ export class Live2DAvatar implements AvatarController {
     }
     const a = new Live2DAvatar(pack);
     a.app = new Application();
+    a.fullResolution = Math.min(2, devicePixelRatio);
     await a.app.init({
       preference: "webgl",
       backgroundAlpha: 0,
       resizeTo: host,
       autoDensity: true,
-      resolution: Math.min(2, devicePixelRatio),
+      resolution: a.fullResolution,
       antialias: true,
       autoStart: false, // the StageRuntime drives frames (one clock for audio + visuals)
     });
@@ -309,6 +312,14 @@ export class Live2DAvatar implements AvatarController {
   hitTest(x: number, y: number): string | null {
     this.pendingHit = { x, y };
     return this.lastHit;
+  }
+
+  setIdleRendering(idle: boolean): void {
+    if (this.destroyed) return;
+    const resolution = live2dRenderResolution(this.fullResolution, idle);
+    if (this.app.renderer.resolution !== resolution) {
+      this.app.renderer.resolution = resolution;
+    }
   }
 
   update(dt: number): void {
