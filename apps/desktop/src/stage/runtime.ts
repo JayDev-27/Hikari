@@ -492,7 +492,16 @@ export class StageRuntime {
     this.frameIntervalS += (Math.min(0.05, Math.max(0.004, dt)) - this.frameIntervalS) * 0.1;
     const t = this.playback.audibleTime() + this.frameIntervalS;
     // Caption follows what is audible now (chunks are scheduled well ahead of playback).
-    const playing = this.playback.scheduled.find((c) => t >= c.ctxStart && t < c.ctxEnd);
+    // Walk the schedule directly: Array.find creates a callback closure on every frame.
+    const scheduled = this.playback.scheduled;
+    let playing: (typeof scheduled)[number] | undefined;
+    for (let i = 0; i < scheduled.length; i++) {
+      const candidate = scheduled[i];
+      if (t >= candidate.ctxStart && t < candidate.ctxEnd) {
+        playing = candidate;
+        break;
+      }
+    }
     if (playing && playing.seq !== this.captionSeq) {
       this.captionSeq = playing.seq;
       useStage.getState().setCaption(playing.text);
