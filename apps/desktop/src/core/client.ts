@@ -12,17 +12,26 @@ export class CoreClient {
   private ws?: WebSocket;
   private handlers = new Map<MessageType, Set<AnyHandler>>();
   private backoff = 250;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
+  private incompatible = false;
   connected = false;
   onStatus?: (connected: boolean, reason?: string) => void;
 
   constructor(private url: string) {}
 
   connect(): void {
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     this.closed = false;
+    this.incompatible = false;
+
     const ws = new WebSocket(this.url);
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws || this.closed) return;
       this.backoff = 250;
       this.send("hello", { role: "ui", protocolVersion: PROTOCOL_VERSION, capabilities: ["tts.chunk.phonemes", "barge_in"] });
     };
@@ -35,6 +44,8 @@ export class CoreClient {
       }
       if (m.type === "hello") {
         if (!isCompatible(m.payload.protocolVersion)) {
+          this.incompatible = true;
+          this.connected = false;
           this.onStatus?.(false, `core speaks protocol ${m.payload.protocolVersion}`);
           ws.close();
           return;
@@ -45,11 +56,19 @@ export class CoreClient {
       this.handlers.get(m.type)?.forEach((h) => h(m.payload as never, m as never));
     };
     ws.onclose = () => {
+      if (this.ws !== ws) return;
       this.connected = false;
+      // The incompatibility reason was already reported with the hello frame.
+      // Keep it intact and wait for an explicit connect() after the core is fixed.
+      if (this.incompatible) return;
       this.onStatus?.(false);
       if (!this.closed) {
-        setTimeout(() => this.connect(), this.backoff);
+        const delay = this.backoff;
         this.backoff = Math.min(this.backoff * 2, 5000);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = undefined;
+          if (!this.closed && !this.incompatible) this.connect();
+        }, delay);
       }
     };
   }
@@ -74,6 +93,10 @@ export class CoreClient {
 
   close(): void {
     this.closed = true;
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     this.ws?.close();
   }
 }
