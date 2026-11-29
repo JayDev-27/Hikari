@@ -56,6 +56,19 @@ describe("LipSyncEngine", () => {
     expect(at(e, 10100).open).toBeGreaterThan(0.5);
   });
 
+  it("reuses the returned viseme buffer between frames", () => {
+    const e = new LipSyncEngine();
+    const first = e.sample(0, 1 / 60);
+
+    e.addChunk(0, [{ p: "a", start: 0, end: 1000 }]);
+    const next = e.sample(0.1, 1 / 60);
+
+    // Avatar renderers retain the viseme reference, so sample() updates this
+    // same engine-owned buffer rather than allocating a new object each frame.
+    expect(next).toBe(first);
+    expect(first.aa).toBeGreaterThan(0);
+  });
+
   it("clear() (barge-in) closes the mouth", () => {
     const e = new LipSyncEngine();
     e.addChunk(0, [{ p: "a", start: 0, end: 1000 }]);
