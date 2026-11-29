@@ -219,3 +219,19 @@
   overflow: hidden;
 }
 .mm-toasts { left: calc(50% + 110px); }
+
+/* Honour the operating system's reduced-motion preference in Memories. */
+@media (prefers-reduced-motion: reduce) {
+  .mm .mm-selbar,
+  .mm .mm-row {
+    animation: none;
+  }
+
+  .mm .mm-items,
+  .mm .mm-row,
+  .mm .mm-check,
+  .mm .mm-actions,
+  .mm-who {
+    transition: none;
+  }
+}
