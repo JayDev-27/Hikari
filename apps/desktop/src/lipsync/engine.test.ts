@@ -69,6 +69,24 @@ describe("LipSyncEngine", () => {
     expect(first.aa).toBeGreaterThan(0);
   });
 
+  it("zeros the reused target when blend weight falls below the threshold", () => {
+    const e = new LipSyncEngine();
+    e.addChunk(1, [{ p: "ɽ", start: 0, end: 100 }]);
+
+    const before = e.sample(1.05, 1 / 60);
+    expect(before.aa).toBeGreaterThan(0);
+
+    // At 250 ms before the segment, its weight is below 1e-3.
+    // The target must be exact zero, not the tiny partial sum from the loop.
+    const dt = 1 / 60;
+    const after = e.sample(0.75, dt);
+    expect(after.aa).toBeCloseTo(before.aa * Math.exp(-dt / e.release), 8);
+    expect(after.ih).toBe(0);
+    expect(after.ou).toBe(0);
+    expect(after.ee).toBe(0);
+    expect(after.oh).toBe(0);
+  });
+
   it("clear() (barge-in) closes the mouth", () => {
     const e = new LipSyncEngine();
     e.addChunk(0, [{ p: "a", start: 0, end: 1000 }]);
