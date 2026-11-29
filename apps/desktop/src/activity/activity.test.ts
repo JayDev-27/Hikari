@@ -6,6 +6,7 @@ import { ActionGuard, WORKING_STALE_MS } from "./guard";
 import {
   REDACTED,
   buildTimeline,
+  entryDuration,
   decisionRecord,
   filterEntries,
   formatDuration,
@@ -18,6 +19,7 @@ import {
   resultRecord,
   DEFAULT_FILTER,
   type AuditRecord,
+  type Entry,
 } from "./model";
 
 const req = (callId: string, tier: ToolRequest["tier"] = "act", extra: Partial<ToolRequest> = {}): ToolRequest => ({
@@ -304,6 +306,30 @@ describe("audit records", () => {
     expect(entries[1]).toMatchObject({ tool: "(unknown tool)", status: "succeeded" });
     expect(entries[0].status).toBe("awaiting");
     expect(marks).toEqual([{ kind: "cleared", at: 1, detail: "Log cleared" }]);
+  });
+});
+
+describe("entryDuration", () => {
+  it("counts a running entry from approval time (or request time when no approval exists)", () => {
+    const approved: Entry = {
+      callId: "approved", tool: "app.open", summary: "Open app", status: "running", at: 1_000,
+      decision: { kind: "decision", callId: "approved", decision: "approved", via: "click", ts: 2_000 },
+    };
+    expect(entryDuration(approved, 5_500)).toBe(3_500);
+    expect(entryDuration({ ...approved, decision: undefined }, 5_500)).toBe(4_500);
+  });
+
+  it("uses a recorded duration for finished entries and shows nothing without one", () => {
+    const base: Entry = { callId: "finished", tool: "app.open", summary: "Open app", status: "succeeded", at: 1_000 };
+    expect(entryDuration({ ...base, durationMs: 750 }, 9_000)).toBe(750);
+    for (const status of ["no_result", "denied", "awaiting"] as const) {
+      expect(entryDuration({ ...base, status }, 9_000)).toBeUndefined();
+    }
+  });
+
+  it("does not return a negative live duration if the clock moves backwards", () => {
+    const running: Entry = { callId: "running", tool: "app.open", summary: "Open app", status: "running", at: 2_000 };
+    expect(entryDuration(running, 1_000)).toBe(0);
   });
 });
 
