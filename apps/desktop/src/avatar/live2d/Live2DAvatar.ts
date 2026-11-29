@@ -1,3 +1,4 @@
+import { getHitTestRegion, hasHitPixel } from "../hitTestPixels";
 // CSP-safe Pixi: the app's CSP forbids eval/new Function, which Pixi v8 otherwise uses
 // to generate shader/uniform sync code. Production builds enforce the CSP (dev didn't).
 import "pixi.js/unsafe-eval";
@@ -18,7 +19,7 @@ import { loadTuning } from "../layers/tuning";
 let pluginAdded = false;
 
 
-/** Minimal shape of the Cubism core model we touch (string ids → indices once). */
+/** Minimal shape of the Cubism core model we touch (string ids â†’ indices once). */
 interface CoreModel {
   getModel(): { parameters: { ids: string[] } };
   setParameterValueByIndex(i: number, v: number, weight?: number): void;
@@ -33,9 +34,9 @@ interface CoreModel {
  *  1. life: our blinks (the engine's auto-blink is switched off so blinks vary and follow gaze shifts), breath,
  *     micro head sway (sums of incommensurate sines) and a slow weight shift;
  *  2. state posture: head/body offsets, lids and brows, cross-faded between states;
- *  3. gestures: tag → motion group via the pack's motionMap (the motion plays under our offsets; the posture
+ *  3. gestures: tag â†’ motion group via the pack's motionMap (the motion plays under our offsets; the posture
  *     ducks while it runs, and the body settles when it ends);
- *  4. face: the decaying emotion picks the pack's expression and biases MouthForm; visemes →
+ *  4. face: the decaying emotion picks the pack's expression and biases MouthForm; visemes â†’
  *     ParamMouthOpenY/ParamMouthForm, so lip sync always wins; gaze (cursor, state gaze, look-aways, saccades)
  *     through the focus controller, smoothed.
  */
@@ -56,7 +57,7 @@ export class Live2DAvatar implements AvatarController {
   private look = { x: 0, y: 0 };
   private pendingHit: { x: number; y: number } | null = null;
   private lastHit: string | null = null;
-  private pixel = new Uint8Array(4);
+  private pixelBlock = new Uint8Array(7 * 7 * 4);
   private destroyed = false;
   /** Cleanup hook for things the loader attaches (e.g. ResizeObserver). */
   onDestroy?: () => void;
@@ -66,13 +67,13 @@ export class Live2DAvatar implements AvatarController {
 
   static async create(host: HTMLElement, pack: CharacterPack): Promise<Live2DAvatar> {
     if (!(window as unknown as { Live2DCubismCore?: unknown }).Live2DCubismCore) {
-      throw new Error("Live2D Cubism Core is not installed — run `pnpm fetch:assets` (see docs/LICENSES.md)");
+      throw new Error("Live2D Cubism Core is not installed â€” run `pnpm fetch:assets` (see docs/LICENSES.md)");
     }
     if (!pluginAdded) {
       extensions.add(Live2DPlugin);
       // Pixi decodes textures in a blob: Worker by default; the production CSP
       // blocks blob workers, so texture loading would hang forever (dev has no CSP).
-      // Decode on the main thread instead — a one-off cost at model load.
+      // Decode on the main thread instead â€” a one-off cost at model load.
       if (loadTextures.config) loadTextures.config.preferWorkers = false;
       pluginAdded = true;
     }
@@ -188,7 +189,7 @@ export class Live2DAvatar implements AvatarController {
     const i = this.p[id];
     if (i !== undefined) this.core.setParameterValueByIndex(i, v, w);
   }
-  /** Set a parameter from a 0..1 amount, mapped through its own min…max range. */
+  /** Set a parameter from a 0..1 amount, mapped through its own minâ€¦max range. */
   private paramNorm(id: string, t: number) {
     const i = this.p[id];
     if (i === undefined) return;
@@ -224,7 +225,7 @@ export class Live2DAvatar implements AvatarController {
     this.addParam("ParamBodyAngleZ", 2.4 * f.weightShift);
     // Layer 2 posture + settle (and the brows the face layer shares).
     for (const [id, v] of Object.entries(cubismOffsets(f))) this.addParam(id, v);
-    // Lids: blink ∪ state ∪ emotion, over whatever the motion wrote.
+    // Lids: blink âˆª state âˆª emotion, over whatever the motion wrote.
     for (const id of ["ParamEyeLOpen", "ParamEyeROpen"]) {
       const i = this.p[id];
       if (i !== undefined) this.core.setParameterValueByIndex(i, eyeOpenValue(this.core.getParameterValueByIndex(i), f, this.paramMax(id)));
@@ -341,14 +342,12 @@ export class Live2DAvatar implements AvatarController {
       this.setHit(null);
       return;
     }
-    // Sample a small cross so 1-px gaps (hair strands) don't flicker.
+    // Read one block instead of issuing five separate GPU readbacks.
+    const region = getHitTestRegion(px, py, gl.drawingBufferWidth, gl.drawingBufferHeight);
     let hit = false;
-    for (const [dx, dy] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) {
-      gl.readPixels(px + dx, py + dy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
-      if (this.pixel[3] > 24) {
-        hit = true;
-        break;
-      }
+    if (region) {
+      gl.readPixels(region.x, region.y, region.width, region.height, gl.RGBA, gl.UNSIGNED_BYTE, this.pixelBlock);
+      hit = hasHitPixel(this.pixelBlock, region);
     }
     if (!hit) {
       this.setHit(null);
