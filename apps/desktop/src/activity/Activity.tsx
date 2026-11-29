@@ -3,7 +3,7 @@ import { inTauri, useCoreStatus } from "../ui/coreBridge";
 import { Subscriptions } from "../util/subscriptions";
 import { clearAudit, exportAudit, onAudit, readAudit, revealAudit } from "./auditStore";
 import { TierBadge } from "./TierBadge";
-import { DEFAULT_FILTER, STATUS_LABEL, buildTimeline, filterEntries, formatDuration, type AuditRecord, type Entry, type Filter, type TimelineMark } from "./model";
+import { DEFAULT_FILTER, STATUS_LABEL, buildTimeline, entryDuration, filterEntries, formatDuration, type AuditRecord, type Entry, type Filter, type TimelineMark } from "./model";
 import "../ui/tokens.css";
 import "./activity.css";
 
@@ -200,10 +200,7 @@ export function Activity() {
 }
 
 function Row({ e, now, open, onToggle }: { e: Entry; now: number; open: boolean; onToggle: () => void }) {
-  const startedAt = e.decision?.decision === "approved" ? (e.decision.ts ?? e.at) : e.at;
-  // Only a running action has a live elapsed time; a "No result" one never finished, so it shows none
-  // (counting on from its start reads as "2761 min" a couple of days later).
-  const dur = e.status === "running" ? now - startedAt : e.durationMs;
+  const dur = entryDuration(e, now);
   const detail = e.result?.error ?? (e.result?.ok ? resultLine(e.result.result) : "");
   return (
     <article className={`ac-row ac-s-${e.status}${open ? " open" : ""}`}>
