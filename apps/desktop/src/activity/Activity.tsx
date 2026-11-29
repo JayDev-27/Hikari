@@ -201,7 +201,9 @@ export function Activity() {
 
 function Row({ e, now, open, onToggle }: { e: Entry; now: number; open: boolean; onToggle: () => void }) {
   const startedAt = e.decision?.decision === "approved" ? (e.decision.ts ?? e.at) : e.at;
-  const dur = e.status === "running" || e.status === "no_result" ? now - startedAt : e.durationMs;
+  // Only a running action has a live elapsed time; a "No result" one never finished, so it shows none
+  // (counting on from its start reads as "2761 min" a couple of days later).
+  const dur = e.status === "running" ? now - startedAt : e.durationMs;
   const detail = e.result?.error ?? (e.result?.ok ? resultLine(e.result.result) : "");
   return (
     <article className={`ac-row ac-s-${e.status}${open ? " open" : ""}`}>
