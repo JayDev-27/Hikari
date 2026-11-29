@@ -81,6 +81,41 @@ describe("memory list reducer", () => {
     expect(visibleItems(s2).map((i) => i.id)).toEqual(["new"]);
   });
 
+  it("matches a reply to its query ID instead of arrival order", () => {
+    let s = run([
+      { type: "query", id: "query-a", seq: 1, gen: 1, offset: 0, limit: 40 },
+      { type: "query", id: "query-b", seq: 2, gen: 2, offset: 0, limit: 40 },
+      { type: "results", replyTo: "query-b", items: [item("new")], total: 1 },
+    ]);
+    expect(visibleItems(s).map((i) => i.id)).toEqual(["new"]);
+    expect(s.outstanding.map((q) => q.id)).toEqual(["query-a"]);
+    s = memReducer(s, { type: "results", replyTo: "query-a", items: [item("old")], total: 1 });
+    expect(visibleItems(s).map((i) => i.id)).toEqual(["new"]);
+    expect(s.outstanding).toEqual([]);
+  });
+
+  it("ignores a reply for an unknown query ID", () => {
+    const pending = run([
+      { type: "query", id: "expected", seq: 1, gen: 1, offset: 0, limit: 40 },
+    ]);
+    const result = memReducer(pending, {
+      type: "results", replyTo: "unrequested", items: [item("wrong")], total: 1,
+    });
+    expect(result).toBe(pending);
+    expect(result.outstanding.map((q) => q.id)).toEqual(["expected"]);
+    expect(visibleItems(result)).toEqual([]);
+  });
+
+  it("matches query failures by reply ID", () => {
+    const pending = run([
+      { type: "query", id: "first", seq: 1, gen: 1, offset: 0, limit: 40 },
+      { type: "query", id: "second", seq: 2, gen: 2, offset: 0, limit: 40 },
+    ]);
+    const result = memReducer(pending, { type: "queryFailed", replyTo: "second" });
+    expect(result.outstanding.map((q) => q.id)).toEqual(["first"]);
+    expect(result.failed).toBe(true);
+  });
+
   it("pages by fullness when the core sends no total", () => {
     const s = run([{ type: "query", seq: 1, gen: 1, offset: 0, limit: 2 }, { type: "results", items: [item("a"), item("b")] }]);
     expect(hasMore(s)).toBe(true);

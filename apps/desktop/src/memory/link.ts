@@ -39,8 +39,8 @@ export function usePanelLink(standIn?: (emit: Emit) => StandIn) {
   const connected = mode === "app" ? status.connected : mode !== "offline";
 
   const send = useCallback(
-    async <T extends MessageType>(type: T, payload: PayloadMap[T]) => {
-      await sendToCore(type, payload);
+    async <T extends MessageType>(type: T, payload: PayloadMap[T], extra?: { id?: string; replyTo?: string; turnId?: string }) => {
+      await sendToCore(type, payload, extra);
       if (!fake) return;
       const replies = fake.handle(type, payload);
       if (replies.length) setTimeout(() => replies.forEach((r) => injectLocal(r.type, r.payload)), FAKE_LATENCY_MS);

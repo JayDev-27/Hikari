@@ -383,7 +383,7 @@ export class StageRuntime {
         }
 
         const event = e.payload as CoreEvent<Exclude<CoreEvent["type"], "tool.confirm">>;
-        this.core.send(event.type, event.payload);
+        this.core.send(event.type, event.payload, { id: event.id, replyTo: event.replyTo, turnId: event.turnId });
       }));
 
       let draining = false;

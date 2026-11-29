@@ -43,18 +43,18 @@ const local = { listeners: new Set<Listener>(), sent: [] as CoreEvent[], status:
 
 if (typeof window !== "undefined" && !inTauri() && import.meta.env.DEV) {
   (window as unknown as { hikariCore: unknown }).hikariCore = {
-    inject: (type: MessageType, payload: unknown, turnId?: string) => local.listeners.forEach((l) => l({ type, payload, turnId } as CoreEvent)),
+    inject: (type: MessageType, payload: unknown, turnId?: string, id?: string, replyTo?: string) => local.listeners.forEach((l) => l({ type, payload, turnId, id, replyTo } as CoreEvent)),
     sent: local.sent,
   };
 }
 
 /** Send a protocol message to the core (through the stage). Resolves once handed to the stage. */
-export async function sendToCore<T extends MessageType>(type: T, payload: PayloadMap[T]): Promise<void> {
+export async function sendToCore<T extends MessageType>(type: T, payload: PayloadMap[T], extra?: { id?: string; replyTo?: string; turnId?: string }): Promise<void> {
   if (!inTauri()) {
-    local.sent.push({ type, payload });
+    local.sent.push({ type, payload, ...extra });
     return;
   }
-  await emitTo("stage", "core://send", { type, payload });
+  await emitTo("stage", "core://send", { type, payload, ...extra });
 }
 
 /** Subscribe to core messages of the given types. Returns an unsubscribe function. */

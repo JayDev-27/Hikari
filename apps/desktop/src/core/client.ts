@@ -68,7 +68,7 @@ export class CoreClient {
     this.handlers.get(m.type)?.forEach((h) => h(m.payload as never, m as never));
   }
 
-  send<T extends MessageType>(type: T, payload: PayloadMap[T], extra?: { turnId?: string }): void {
+  send<T extends MessageType>(type: T, payload: PayloadMap[T], extra?: { id?: string; replyTo?: string; turnId?: string }): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg(type, payload, extra)));
   }
 

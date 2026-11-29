@@ -15,6 +15,7 @@ export type MemOp =
   | { opId: number; seq: number; kind: "delete"; ids: string[] };
 
 interface Outstanding {
+  id?: string;
   seq: number;
   gen: number;
   offset: number;
@@ -37,9 +38,9 @@ export interface MemState {
 }
 
 export type MemAction =
-  | { type: "query"; seq: number; gen: number; offset: number; limit: number }
-  | { type: "results"; items: MemoryItem[]; total?: number }
-  | { type: "queryFailed" }
+  | { type: "query"; id?: string; seq: number; gen: number; offset: number; limit: number }
+  | { type: "results"; replyTo?: string; items: MemoryItem[]; total?: number }
+  | { type: "queryFailed"; replyTo?: string }
   | { type: "op"; op: MemOp }
   /** Roll back one op (by id), the oldest op of a kind (the core's error names only the kind), or all. */
   | { type: "opFailed"; opId?: number; opKind?: MemOp["kind"] }
@@ -68,26 +69,39 @@ function appendUnique(base: MemoryItem[], more: MemoryItem[]): MemoryItem[] {
 export function memReducer(s: MemState, a: MemAction): MemState {
   switch (a.type) {
     case "query": {
-      const q = { seq: a.seq, gen: a.gen, offset: a.offset, limit: a.limit };
+      const q = { id: a.id, seq: a.seq, gen: a.gen, offset: a.offset, limit: a.limit };
       if (a.gen !== s.gen) return { ...s, gen: a.gen, outstanding: [...s.outstanding, q], answered: false, failed: false };
       return { ...s, outstanding: [...s.outstanding, q], failed: false };
     }
     case "results": {
-      const [head, ...rest] = s.outstanding;
+      const index = a.replyTo ? s.outstanding.findIndex((q) => q.id === a.replyTo) : 0;
+      if (a.replyTo && index < 0) return s;
+
+      const head = s.outstanding[index];
       if (!head) {
-        // Unsolicited (the core pushed a refresh): treat as a fresh first page; everything before it is settled.
+        // Unsolicited legacy refresh.
         const settled = commitBefore(s, Number.POSITIVE_INFINITY);
         return { ...settled, base: a.items, total: a.total, lastPageFull: false, answered: true, failed: false };
       }
-      const next = commitBefore({ ...s, outstanding: rest }, head.seq);
-      if (head.gen !== s.gen) return next; // answer for a filter the user has moved on from
+
+      const outstanding = s.outstanding.filter((_, i) => i !== index);
+      const next = commitBefore({ ...s, outstanding }, head.seq);
+      if (head.gen !== s.gen) return next;
+
       const base = head.offset === 0 ? a.items : appendUnique(next.base, a.items);
       return { ...next, base, total: a.total, lastPageFull: a.items.length >= head.limit, answered: true, failed: false };
     }
     case "queryFailed": {
-      const [head, ...rest] = s.outstanding;
+      const index = a.replyTo ? s.outstanding.findIndex((q) => q.id === a.replyTo) : 0;
+      if (a.replyTo && index < 0) return s;
+
+      const head = s.outstanding[index];
       if (!head) return s;
-      return head.gen === s.gen ? { ...s, outstanding: rest, answered: true, failed: true } : { ...s, outstanding: rest };
+
+      const outstanding = s.outstanding.filter((_, i) => i !== index);
+      return head.gen === s.gen
+        ? { ...s, outstanding, answered: true, failed: true }
+        : { ...s, outstanding };
     }
     case "op":
       return { ...s, pending: [...s.pending, a.op] };

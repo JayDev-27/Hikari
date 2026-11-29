@@ -89,8 +89,10 @@ export function Memory() {
     (offset: number, limit = PAGE_SIZE, fresh = false) => {
       if (fresh) gen.current++;
       const s = ++seq.current;
-      dispatch({ type: "query", seq: s, gen: gen.current, offset, limit });
-      send("memory.query", buildQuery({ ...filter, offset, limit })).catch(() => dispatch({ type: "queryFailed" }));
+      const id = `memory-query-${globalThis.crypto.randomUUID()}`;
+      dispatch({ type: "query", id, seq: s, gen: gen.current, offset, limit });
+      send("memory.query", buildQuery({ ...filter, offset, limit }), { id })
+        .catch(() => dispatch({ type: "queryFailed", replyTo: id }));
     },
     [filter, send],
   );
@@ -115,12 +117,12 @@ export function Memory() {
       onCore(["memory.results", "error"], (e) => {
         if (e.type === "memory.results") {
           const r = e.payload as MemoryResults;
-          dispatch({ type: "results", items: cleanItems(r.items), total: typeof r.total === "number" ? r.total : undefined });
+          dispatch({ type: "results", replyTo: e.replyTo, items: cleanItems(r.items), total: typeof r.total === "number" ? r.total : undefined });
           return;
         }
         const err = e.payload as ErrorInfo;
         const what = memoryErrorKind(err.code);
-        if (what === "query") dispatch({ type: "queryFailed" });
+        if (what === "query") dispatch({ type: "queryFailed", replyTo: e.replyTo });
         else if (what === "upsert" || what === "delete") {
           dispatch({ type: "opFailed", opKind: what === "upsert" ? "edit" : "delete" });
           toast({ kind: "error", title: what === "upsert" ? "Couldn't save your edit, so it was put back." : "Couldn't forget that, so it was put back.", detail: err.message });
