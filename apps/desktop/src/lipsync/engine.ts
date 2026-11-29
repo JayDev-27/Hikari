@@ -86,10 +86,6 @@ export class LipSyncEngine {
   /**
    * Visemes at audible time `t` (AudioContext seconds, already latency-compensated).
    * `energy` 0..1 normalised RMS of what is playing now; `dt` frame delta.
-   */
-  /**
-   * Visemes at audible time `t` (AudioContext seconds, already latency-compensated).
-   * `energy` 0..1 normalised RMS of what is playing now; `dt` frame delta.
    *
    * The returned engine-owned object is reused and mutated by the next call.
    * Copy it only when a caller needs to retain a stable snapshot.
