@@ -2,6 +2,12 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-11-29 — App icon redrawn for macOS 26 (A)
+
+- **Why:** System Settings (Privacy & Security lists), Finder and the Dock on macOS 26 showed Hikari's icon shrunk onto a grey rounded plate. Tahoe does that to any legacy `.icns` that isn't an opaque squircle on Apple's grid; the glass tile was ~99 % opaque (alpha 253) and its corners were rounder than the system shape.
+- **How:** `assets/brand/hikari-app-icon-macos-1024.png` is the same art, scaled 3 % and masked to Apple's 824 px squircle (superellipse, n = 5) on a fully opaque backing; every file in `src-tauri/icons/` is regenerated from it (`dev/make-app-icon.py`, then `tauri icon`). `hikari-app-icon-1024.png` stays the README/website artwork.
+- **Checked** in System Settings → Privacy & Security → Microphone after rebuilding the bundle: the icon now fills its slot like the other apps' icons. A Liquid Glass `.icon` (Icon Composer, needs Xcode 26's `actool`) would be the native next step; Xcode isn't installed here.
+
 ## 2026-11-28 — Audit pass (A): pack replace, Hikari flower mark, 60 fps A/V sync
 
 - **Re-importing over an existing pack is now safe.** `import_into` used to delete the old pack folder and then move the new one in, so a failed move lost the character. `replace_dir` sets the old folder aside first and puts it back if the move fails (unit test). The backup name (`<id>.old-<ms>`) isn't a valid pack id, so it never shows in the Studio.
