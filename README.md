@@ -230,7 +230,7 @@ pnpm -F desktop build
 
 | Command | What it checks or runs |
 | --- | --- |
-| `pnpm -F desktop avsync` | Audible lip-sync regression check |
+| `pnpm -F desktop avsync [--mic]` | Audible lip-sync regression check (acoustic mode hears the bursts through a mic/loopback) |
 | `pnpm -F desktop audit:models` | Live2D rig audit when Cubism Core is available |
 | `pnpm -F desktop console` | Protocol console for a connected core |
 | `pnpm build` | Local `Hikari.app` and DMG build |
