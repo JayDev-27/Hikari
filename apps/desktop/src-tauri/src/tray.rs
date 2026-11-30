@@ -5,8 +5,8 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::onboarding;
 use crate::stage::{self, STAGE};
-
 /// Tray "Mute mic" item, kept so the ⌘⇧M hotkey can update its check mark.
 pub struct MuteItem<R: Runtime>(pub CheckMenuItem<R>);
 
@@ -58,6 +58,7 @@ pub fn set_stage_visible<R: Runtime>(app: &AppHandle<R>, visible: bool) {
 
 pub fn setup<R: Runtime>(app: &AppHandle<R>, show_in_dock: bool) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Hide Hikari", true, None::<&str>)?;
+    let welcome = MenuItem::with_id(app, "welcome", "Show Welcome…", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Chat…", true, None::<&str>)?;
     let studio = MenuItem::with_id(app, "studio", "Character Studio…", true, None::<&str>)?;
     let memory = MenuItem::with_id(app, "memory", "Memories…", true, None::<&str>)?;
@@ -87,6 +88,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, show_in_dock: bool) -> tauri::Resul
         app,
         &[
             &toggle,
+            &welcome,
             &chat,
             &studio,
             &memory,
@@ -124,6 +126,11 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, show_in_dock: bool) -> tauri::Resul
             "toggle" => {
                 if let Some(w) = app.get_webview_window(STAGE) {
                     set_stage_visible(app, !w.is_visible().unwrap_or(true));
+                }
+            }
+            "welcome" => {
+                if let Err(e) = onboarding::open(app) {
+                    log::warn!("open onboarding: {e}");
                 }
             }
             "chat" | "studio" | "memory" | "voicelab" | "activity" | "settings" => {
