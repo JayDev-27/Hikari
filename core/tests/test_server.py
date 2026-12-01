@@ -190,6 +190,60 @@ def test_barge_in_cancels_and_trims_history(assert_valid):
     assert history == [{"role": "user", "content": "tell me something"}, {"role": "assistant", "content": "Hi!"}]
 
 
+def test_late_barge_in_after_generation_trims_history():
+    """Generation is done but the app is still playing: a barge-in still trims what she 'said'."""
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "tell me something"}))
+        until_done(ws)
+        ws.send_json(env("barge_in", {"source": "ui", "playedUntilSeq": 1, "playedMsInSeq": 0}))
+        ws.send_json(env("text.in", {"text": "echo: ok"}))
+        frames = until_done(ws)
+    assert not any(f["payload"].get("reason") == "barge_in" for f in frames)  # nothing left to stop
+    assert llm.calls[1][1:-1] == [{"role": "user", "content": "tell me something"},
+                                  {"role": "assistant", "content": "Hi!"}]
+
+
+def test_late_barge_in_before_any_audio_drops_the_reply():
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "tell me something"}))
+        until_done(ws)
+        ws.send_json(env("barge_in", {"source": "ui", "playedUntilSeq": 0, "playedMsInSeq": 0}))
+        ws.send_json(env("text.in", {"text": "echo: ok"}))
+        until_done(ws)
+    assert llm.calls[1][1:-1] == [{"role": "user", "content": "tell me something"}]
+
+
+def test_character_switch_cancels_running_turn():
+    client, llm = make_client(tts=SlowTTS())
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "hi"}))
+        first = ws.receive_json()
+        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": "# Mao"}))
+        frames = [first]
+        while frames[-1]["type"] != "tts.end":
+            frames.append(ws.receive_json())
+        assert frames[-1]["payload"]["reason"] == "barge_in"
+        ws.send_json(env("text.in", {"text": "echo: hello Mao"}))
+        until_done(ws)
+    assert "You are Mao" in llm.calls[-1][0]["content"]
+
+
+def test_zero_intensity_cue_is_kept(assert_valid):
+    client, _ = make_client(llm=RecordingLLM(reply="[joy:0] Hello there."))
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "hi"}))
+        frames = until_done(ws)
+    assert_valid(frames)
+    emotion = next(f["payload"] for f in frames if f["type"] == "avatar.emotion")
+    assert emotion == {"name": "joy", "intensity": 0.0, "seq": 0}
+
+
 def test_new_text_interrupts_running_turn():
     client, _ = make_client(tts=SlowTTS())
     with client.websocket_connect("/ws") as ws:

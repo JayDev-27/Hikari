@@ -81,6 +81,10 @@ class Hub:
         self.turn: Turn | None = None
         self.turn_task: asyncio.Task[TurnResult] | None = None
         self.turn_requester: Client | None = None
+        self.turn_char_id = self.character.id
+        # The last turn that finished generating, with its assistant history entry. Its audio can still be playing
+        # in the app, so a later barge_in trims that entry to what was heard. Cleared when the next turn starts.
+        self.last_reply: tuple[str, Turn, dict | None] | None = None
         self.turn_lock = asyncio.Lock()
 
     # ---------- sending ----------
@@ -122,6 +126,8 @@ class Hub:
             case "hello":
                 await self.on_hello(client, p)
             case "character.select":
+                # A reply still being generated belongs to the old persona: don't let it play on the new avatar.
+                await self.cancel_turn(None, None, why="character switch")
                 self.character = Character(p.id, p.displayName, p.persona,
                                            p.defaultLanguage.root if p.defaultLanguage else None)
                 log.info("character: %s (%s), persona %d chars", p.displayName, p.id, len(p.persona))
@@ -134,7 +140,10 @@ class Hub:
             case "text.in":
                 await self.start_turn(client, "text", text=p.text)
             case "barge_in":
-                await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
+                if self.turn_task and not self.turn_task.done():
+                    await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
+                else:
+                    self._trim_finished_reply(p.playedUntilSeq, p.playedMsInSeq)
             case "memory.query":
                 # Memory service lands in M5; an empty result keeps the Memories window usable.
                 await self.send(client, "memory.results", {"items": [], "total": 0}, reply_to=msg_id)
@@ -192,6 +201,7 @@ class Hub:
                          samples: np.ndarray | None = None, rate: int = 16000) -> None:
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
+            self.last_reply = None
             self.turn_no += 1
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             char = self.character
@@ -205,7 +215,7 @@ class Hub:
 
             turn = Turn(self.engines, emit, turn_id, messages)
             coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
-            self.turn, self.turn_requester = turn, requester
+            self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
             self.turn_task.add_done_callback(lambda t, tr=turn, cid=char.id: self._finished(tr, cid, t))
 
@@ -215,14 +225,35 @@ class Hub:
         r = turn.result
         if r.user is None:
             return
-        self._remember(char_id, r.user, " ".join(s.text for s in r.spoken))
+        entry = self._remember(char_id, r.user, " ".join(s.text for s in r.spoken))
+        self.last_reply = (char_id, turn, entry)
 
-    def _remember(self, char_id: str, user: str, assistant: str) -> None:
+    def _remember(self, char_id: str, user: str, assistant: str) -> dict | None:
+        """Append a user/assistant exchange; returns the assistant entry (None if she said nothing)."""
         h = self.history.setdefault(char_id, [])
         h.append({"role": "user", "content": user})
-        if assistant:
-            h.append({"role": "assistant", "content": assistant})
+        entry = {"role": "assistant", "content": assistant} if assistant else None
+        if entry:
+            h.append(entry)
         del h[: max(0, len(h) - 4 * self.cfg.history_turns)]
+        return entry
+
+    def _trim_finished_reply(self, played_until_seq: int | None, played_ms: float | None) -> None:
+        """barge_in after generation finished but while the app was still playing: keep only what was heard."""
+        if not self.last_reply or played_until_seq is None:
+            return
+        char_id, turn, entry = self.last_reply
+        self.last_reply = None
+        h = self.history.get(char_id, [])
+        idx = next((i for i, m in enumerate(h) if m is entry), None)
+        if entry is None or idx is None:
+            return
+        heard = heard_text(turn.result.spoken, played_until_seq, played_ms)
+        if heard:
+            entry["content"] = heard
+        else:
+            del h[idx]
+        log.info("[%s] interrupted during playback; history trimmed to what was heard", turn.turn_id)
 
     async def cancel_turn(self, played_until_seq: int | None, played_ms: float | None, why: str) -> None:
         task, turn, requester = self.turn_task, self.turn, self.turn_requester
@@ -233,7 +264,7 @@ class Hub:
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
         if turn.result.user is not None:
-            self._remember(self.character.id, turn.result.user,
+            self._remember(self.turn_char_id, turn.result.user,
                            heard_text(turn.result.spoken, played_until_seq, played_ms))
         await self.broadcast("tts.end", {"reason": "barge_in"}, requester, turn.turn_id)
 

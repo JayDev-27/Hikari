@@ -226,7 +226,8 @@ class Turn:
 
     async def _emit_cue(self, cue: Cue, seq: int, at_ms: float) -> None:
         if cue.kind == "emotion":
-            await self.emit("avatar.emotion", {"name": cue.name, "intensity": cue.intensity or 0.7, "seq": seq})
+            intensity = 0.7 if cue.intensity is None else cue.intensity  # an explicit [joy:0] stays 0
+            await self.emit("avatar.emotion", {"name": cue.name, "intensity": intensity, "seq": seq})
         else:
             payload = {"tag": cue.name, "atMs": at_ms, "seq": seq}
             if cue.intensity is not None:
