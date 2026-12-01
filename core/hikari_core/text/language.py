@@ -27,5 +27,14 @@ def guess_language(text: str) -> str:
     return "en"
 
 
+def hima_language(tag_language: str | None, text: str) -> str:
+    """Protocol Language from Hima-ASR's own tag (`<hindi …>`, `<english …>`) and the text it wrote."""
+    if tag_language == "hindi":
+        return "hinglish" if _LATIN.search(text) else "hi"
+    if tag_language == "english":
+        return "en"
+    return guess_language(text) if text else "unknown"
+
+
 def has_devanagari(text: str) -> bool:
     return bool(_DEVANAGARI.search(text))

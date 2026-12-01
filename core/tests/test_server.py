@@ -335,7 +335,30 @@ def test_bad_messages_and_unimplemented_ops(assert_valid):
     assert_valid([e1, e2, e3, e4])
 
 
-@pytest.mark.parametrize("persona", ["", "# Reze\n\n## Identity\nAn adult café worker."])
+def test_stt_flag_selects_engine_and_falls_back(monkeypatch):
+    """--stt hima falls back to Whisper when Hima can't be imported; with neither, voice turns report an error."""
+    import builtins
+
+    from hikari_core.config import from_env_and_args
+    from hikari_core.engines import build_stt
+
+    real_import = builtins.__import__
+    blocked: set[str] = set()
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if any(b in name for b in blocked) or any(f"{name}.{f}" in blocked for f in fromlist or ()):
+            raise ImportError(f"blocked {name}")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    cfg = from_env_and_args(["--stt", "hima"])
+    blocked |= {"stt_hima", "stt_whisper"}
+    assert build_stt(cfg) is None
+    assert from_env_and_args(["--stt", "whisper"]).stt == "whisper"
+    assert cfg.stt_model is None
+
+
+@pytest.mark.parametrize("persona",["", "# Reze\n\n## Identity\nAn adult café worker."])
 def test_prompt_lists_every_protocol_cue(persona):
     from hikari_core.prompt import system_prompt
     from hikari_core.text.tags import EMOTIONS, GESTURES

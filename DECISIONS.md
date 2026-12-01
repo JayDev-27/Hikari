@@ -2,17 +2,36 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
-## 2026-12-02 — M1 latency, first pass (B)
+## 2026-12-02 — M1 latency: under 1.2 s, Hima-ASR is the default STT (B)
 
 - **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
   `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **audible**, which is the
   first chunk plus its leading silence. Voice clips come from macOS `say`, so it works on any Mac.
 - **Results:** first audible sound on an M2 16 GB, median of 3 runs:
-  - voice: **4.5–6.5 s → 2.5–3.6 s**;
-  - English text: **→ 1.04 s**, under the 1.2 s target;
-  - Hinglish text: **→ 1.95 s**.
-  - The Mac was also running other apps, so single runs vary by ±0.5 s.
-- **What changed, and what each change saved:**
+  - voice push-to-talk turns: **4.5–6.5 s → 1.09–1.13 s** (English, Hindi, Hinglish);
+  - text turns: **3.5–4.5 s → 1.02–1.18 s**.
+  - All five cases are under the 1.2 s M1 target. Always-listening will add the VAD and turn-detection wait.
+  - The Mac was also running other apps, so single runs vary by a few hundred ms.
+- **Hima-ASR is the default STT (`--stt hima`), approved by the user on 2026-12-02.**
+  - Speed: 0.15–0.19 s per utterance, against 1.4 s for Whisper.
+  - Hindi is exact on the test clip. Hinglish is better than Whisper: English words stay in Latin letters
+    ("मुझे reminder चाहिए"), where Whisper wrote "मुझी रिमाइंदर".
+  - English is good, except it misreads the name ("Hikari" → "harikari"). Output is lowercase with no punctuation.
+  - The engine encodes once and lets the model write its own language tag. When that tag is Hindi, it re-runs only
+    the decoder in Hindi "mixed" style.
+  - **Model code is vendored, not downloaded at runtime.** The model repo's `hima_mlx.py` (revision `d29cb7b`,
+    Apache-2.0) was read line by line. A trimmed copy lives in `core/hikari_core/engines/vendor/`, with its LICENSE
+    and NOTICE. It drops `convert()` (torch) and the decision head, which `exec`s another file from the model folder.
+  - Weights are pinned to that revision, and the core downloads only the 8 files the loader reads.
+  - New dependency: `mlx-lm`, for its Gemma 3 decoder.
+  - The text decoder is a Gemma Model Derivative, so the **Gemma Terms of Use and Prohibited Use Policy must be
+    passed on to users** in the app's About/EULA before release (docs/LICENSES.md, M8).
+  - 4-bit and 8-bit gave the same text at the same speed, so 4-bit (379 MB) is the default.
+  - `--stt whisper` keeps Whisper for languages Hima doesn't cover. Whisper is also the fallback when `mlx-lm` is
+    missing.
+- **The opener rule follows the reply's language.** With English-only examples, Hindi replies started in English
+  ("oh, good morning!"). The rule now gives examples in English, Hindi and Hinglish.
+- **What changed earlier on this branch, and what each change saved:**
   1. **Whisper: one encoder pass instead of two (−1.3 s).** `mlx_whisper.transcribe()` encodes the 30 s window
      once to detect the language and again to decode. The core now calls `decoding.decode` once, with language
      detection inside that pass. The text is identical on the test clips: 2.7 s → 1.4 s.
@@ -35,11 +54,12 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
     turn (1.7–2.2 s) at about the same 18 tok/s. The default `qwen3.5:4b` (nvfp4, MLX runner) stays.
   - **Fewer CPU threads for Kokoro:** no measurable change.
 - **What's left:**
-  - **STT, ~1.4 s.** Whisper is now the largest stage. Research 03's pick, Hima-ASR (MLX 4-bit, est. ~0.2 s on an
-    M2), is not integrated yet: it ships its own inference module (`hima_mlx.py`) in the model repo, and running
-    downloaded code is waiting for the user's OK.
-  - **The local LLM, ~18 tok/s on an M2.** The first sentence takes 0.3–0.8 s after the first token. A cloud provider
-    (`--llm-provider groq`, already supported) wasn't measured because it needs the user's API key.
+  - **The local LLM, ~18 tok/s on an M2,** is now the largest stage. The first sentence takes ~0.3 s after the first
+    token. A cloud provider (`--llm-provider groq`, already supported) wasn't measured because it needs the user's
+    API key.
+  - **Romanised Hinglish replies** go through Kokoro's English front end, so the Hindi words sound anglicised. This
+    is a quality issue, not latency.
+  - **VAD and smart-turn** for always-listening mode.
 
 ## 2026-12-01 — Core M0 (B): first real turn, model picks, no schema change
 

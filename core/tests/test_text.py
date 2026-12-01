@@ -107,6 +107,15 @@ class TestTags:
 
 
 class TestLanguage:
+    def test_hima_tags(self):
+        from hikari_core.text.language import hima_language
+
+        assert hima_language("hindi", "नमस्ते हिकारी आज मौसम कैसा है") == "hi"
+        assert hima_language("hindi", "यार कल मेरी meeting है मुझे reminder चाहिए") == "hinglish"
+        assert hima_language("english", "hi how are you") == "en"
+        assert hima_language(None, "hello there friend") == "en"
+        assert hima_language("tamil", "") == "unknown"
+
     def test_scripts(self):
         assert guess_language("नमस्ते, कैसे हो?") == "hi"
         assert guess_language("Hello, how are you?") == "en"

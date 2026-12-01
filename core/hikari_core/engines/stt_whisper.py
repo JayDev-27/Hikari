@@ -24,6 +24,7 @@ log = logging.getLogger("hikari.stt")
 
 # Nudges Whisper toward the scripts we want: Hindi in Devanagari, English words in Latin letters, and the name.
 _PROMPT = "Hi Hikari! Aaj kya plan hai? नमस्ते, आप कैसे हैं?"
+DEFAULT_REPO = "mlx-community/whisper-large-v3-turbo-q4"
 MAX_SECONDS = 30  # one push-to-talk utterance; longer audio keeps its last 30 s
 
 

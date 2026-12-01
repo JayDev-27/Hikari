@@ -24,8 +24,9 @@ PROVIDERS: dict[str, dict[str, str]] = {
 class Config:
     port: int = DEFAULT_PORT
     engines: str = "auto"  # auto | mock | say  (see README)
-    # STT
-    stt_model: str = "mlx-community/whisper-large-v3-turbo-q4"
+    # STT: hima (Hima-ASR, default, falls back to whisper if unavailable) | whisper
+    stt: str = "hima"
+    stt_model: str | None = None  # repo for the chosen engine; None = its default
     # LLM
     llm_provider: str = "ollama"
     llm_model: str | None = None
@@ -59,9 +60,13 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     p = argparse.ArgumentParser(prog="hikari-core", description="Hikari core: ws://127.0.0.1:<port>/ws")
     p.add_argument("--port", type=int, default=int(env.get("HIKARI_PORT", DEFAULT_PORT)))
     p.add_argument("--engines", choices=["auto", "mock", "say"], default=env.get("HIKARI_ENGINES", "auto"),
-                   help="auto: Whisper + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
+                   help="auto: STT + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
                         "mock: no models at all (tests/CI)")
-    p.add_argument("--stt-model", default=env.get("HIKARI_STT_MODEL", Config.stt_model))
+    p.add_argument("--stt", choices=["hima", "whisper"], default=env.get("HIKARI_STT", Config.stt),
+                   help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language)")
+    p.add_argument("--stt-model", default=env.get("HIKARI_STT_MODEL"),
+                   help="model repo for the chosen --stt engine (default: Prahaladha/hima-asr-mlx-4bit or "
+                        "mlx-community/whisper-large-v3-turbo-q4)")
     p.add_argument("--llm-provider", default=env.get("HIKARI_LLM_PROVIDER", Config.llm_provider),
                    help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url")
     p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
@@ -74,6 +79,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     return Config(
         port=a.port,
         engines=a.engines,
+        stt=a.stt,
         stt_model=a.stt_model,
         llm_provider=a.llm_provider,
         llm_model=a.llm_model,

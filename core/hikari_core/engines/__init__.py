@@ -63,6 +63,24 @@ class Engines:
         return f"stt={stt} llm={self.llm.name}:{self.llm.model} tts={self.tts.name}"
 
 
+def build_stt(cfg) -> STT | None:
+    """`--stt hima` (default): Hima-ASR, ~0.1 s per utterance. `--stt whisper`: mlx-whisper, ~1.4 s, any language."""
+    order = ["hima", "whisper"] if cfg.stt == "hima" else ["whisper"]
+    for name in order:
+        try:
+            if name == "hima":
+                from .stt_hima import DEFAULT_REPO, HimaSTT
+
+                return HimaSTT(cfg.stt_model or DEFAULT_REPO)
+            from .stt_whisper import DEFAULT_REPO as WHISPER_REPO
+            from .stt_whisper import WhisperSTT
+
+            return WhisperSTT(cfg.stt_model if cfg.stt == "whisper" and cfg.stt_model else WHISPER_REPO)
+        except ImportError as e:
+            log.warning("%s speech-to-text unavailable (%s); install with `uv sync --extra speech`", name, e)
+    return None
+
+
 def build(cfg) -> Engines:  # cfg: Config (import cycle-free)
     from . import mock
 
@@ -73,13 +91,7 @@ def build(cfg) -> Engines:  # cfg: Config (import cycle-free)
     from .tts_say import SayTTS
 
     llm = make_llm(cfg)
-    stt: STT | None = None
-    try:
-        from .stt_whisper import WhisperSTT
-
-        stt = WhisperSTT(cfg.stt_model)
-    except ImportError as e:
-        log.warning("speech-to-text unavailable (%s); install with `uv sync --extra speech`", e)
+    stt = build_stt(cfg)
 
     tts: TTS = SayTTS(cfg.say_voice_en, cfg.say_voice_hi)
     if cfg.engines == "auto":

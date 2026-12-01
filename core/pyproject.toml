@@ -21,6 +21,7 @@ speech = [
     "misaki[en]>=0.9.4",
     # misaki downloads this spaCy model on first use otherwise (outside the lockfile).
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+    "mlx-lm>=0.28",
 ]
 
 [project.scripts]
@@ -54,7 +55,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["hikari_core/protocol.py"]
+extend-exclude = ["hikari_core/protocol.py", "hikari_core/engines/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

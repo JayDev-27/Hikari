@@ -7,7 +7,7 @@ The local process the desktop app talks to over `ws://127.0.0.1:8765/ws`, using 
 One turn:
 
 ```
-push-to-talk audio ─► Whisper STT ─► stt.final
+push-to-talk audio ─► Hima-ASR ─► stt.final
 text.in ────────────────────────────┐
                                     ▼
              persona.md + history ─► LLM (streamed) ─► llm.token (tag-free text)
@@ -26,8 +26,8 @@ Needs [uv](https://docs.astral.sh/uv/) and [Ollama](https://ollama.com). uv inst
 
 ```bash
 cd core
-uv sync --extra speech                       # Python deps + speech engines (MLX Whisper, Kokoro)
-uv run python ../scripts/fetch_models.py     # Whisper (0.46 GB) + Kokoro (0.35 GB) + `ollama pull qwen3.5:4b` (4 GB)
+uv sync --extra speech                       # Python deps + speech engines (Hima-ASR, MLX Whisper, Kokoro)
+uv run python ../scripts/fetch_models.py     # Hima-ASR (0.38 GB) + Whisper (0.46 GB) + Kokoro (0.35 GB) + `ollama pull qwen3.5:4b` (4 GB)
 uv run hikari-core                           # ws://127.0.0.1:8765/ws
 ```
 
@@ -41,8 +41,8 @@ are never put in the repo. Their licences are listed in [`docs/LICENSES.md`](../
 
 | Command | STT | LLM | TTS |
 |---|---|---|---|
-| `uv run hikari-core` (`--engines auto`) | Whisper | Ollama / cloud | Kokoro; falls back to macOS `say` if the speech extra is missing |
-| `uv run hikari-core --engines say` | Whisper | Ollama / cloud | macOS `say` (lips follow loudness) |
+| `uv run hikari-core` (`--engines auto`) | Hima-ASR (`--stt whisper` for Whisper) | Ollama / cloud | Kokoro; falls back to macOS `say` if the speech extra is missing |
+| `uv run hikari-core --engines say` | Hima-ASR | Ollama / cloud | macOS `say` (lips follow loudness) |
 | `uv run hikari-core --engines mock` | fake | canned reply | tone + fake phonemes: no models and no network (tests, CI, protocol work) |
 
 ### Choosing the LLM
@@ -64,7 +64,8 @@ Each flag can also be set with an environment variable.
 | Flag | Env | Default |
 |---|---|---|
 | `--port` | `HIKARI_PORT` | `8765` |
-| `--stt-model` | `HIKARI_STT_MODEL` | `mlx-community/whisper-large-v3-turbo-q4` (fp16 `whisper-large-v3-turbo` is 1.6 GB and only ~0.1 s faster) |
+| `--stt` | `HIKARI_STT` | `hima`: Hima-ASR, ~0.15 s, 11 Indic languages + English, Hindi words in Devanagari with English kept in Latin. `whisper`: mlx-whisper, ~1.4 s, any language. `hima` falls back to Whisper if `mlx-lm` is missing |
+| `--stt-model` | `HIKARI_STT_MODEL` | the chosen engine's repo: `Prahaladha/hima-asr-mlx-4bit` (pinned revision) or `mlx-community/whisper-large-v3-turbo-q4` |
 | `--voice-en` / `--voice-hi` | `HIKARI_VOICE_EN` / `HIKARI_VOICE_HI` | `af_heart` / `hf_alpha` ([Kokoro voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)) |
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |
 | `--log-level` | `HIKARI_LOG_LEVEL` | `INFO` |
@@ -122,18 +123,19 @@ cd core && uv run python ../scripts/bench_pipeline.py [--runs 3] [--only voice-e
 The column that matters is **audible**: when her voice starts, counted from the end of speech (or the end of typing).
 The app's audio output latency comes on top of it.
 
-M2 16 GB, warm models, local `qwen3.5:4b`, median of 3 runs (2026-12-02). The Mac was also running other apps, so
-single runs vary by ±0.5 s.
+M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, median of 3 runs (2026-12-02). The Mac was also
+running other apps, so single runs vary by a few hundred ms.
 
 | Case | STT | LLM first token | first sentence | **audible** |
 |---|---:|---:|---:|---:|
-| voice, English | 1.40 s | 1.66 s | 2.00 s | **2.48 s** |
-| voice, Hindi | 1.39 s | 1.97 s | 2.30 s | **2.77 s** |
-| voice, Hinglish | 1.44 s | 2.02 s | 2.85 s | **3.57 s** |
-| text, English | — | 0.21 s | 0.55 s | **1.04 s** ✓ |
-| text, Hinglish | — | 0.53 s | 1.24 s | **1.95 s** |
+| voice, English | 0.16 s | 0.31 s | 0.60 s | **1.10 s** ✓ |
+| voice, Hindi | 0.17 s | 0.32 s | 0.61 s | **1.09 s** ✓ |
+| voice, Hinglish | 0.19 s | 0.34 s | 0.62 s | **1.13 s** ✓ |
+| text, English | — | 0.16 s | 0.57 s | **1.18 s** ✓ |
+| text, Hinglish | — | 0.16 s | 0.50 s | **1.02 s** ✓ |
 
-At the end of M0 these were 4.5–6.5 s for voice and 3.5–4.5 s for text (DECISIONS 2026-12-02 lists each change).
+At the end of M0 these were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each change.
+With `--stt whisper`, voice turns take about 1.3 s longer.
 
-Voice turns are still above the 1.2 s target, and Whisper's ~1.4 s is now the largest part. That is why research 03
-picks Hima-ASR instead (estimated ~0.2 s on an M2).
+These are push-to-talk turns measured from key release. Always-listening turns will add the VAD and turn-detection
+wait (~200–300 ms, research 03).
