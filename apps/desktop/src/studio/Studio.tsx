@@ -3,7 +3,7 @@ import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ACTIVE_KEY, activeCharacterId, setActiveCharacterId, type CharacterPack } from "../avatar/characters";
-import { builtinPacks, deleteUserPack, importModel, listPacks, type ImportResult } from "../avatar/packs";
+import { builtinPacks, deleteUserPack, importModel, listPacks, listPacksStrict, type ImportResult } from "../avatar/packs";
 import { CharacterPreview, type PreviewHandle } from "./CharacterPreview";
 import { Subscriptions } from "../util/subscriptions";
 import { characterHue, groupPacks, initials, languageName, moveLabel, parseModelInfo, personaSection, previewMoves, removeUserPackFlow, rendererLabel, type ModelInfo } from "./format";
@@ -42,8 +42,8 @@ export function Studio() {
     packsRef.current = packs;
   }, [packs]);
 
-  const refresh = useCallback(async () => {
-    const next = await listPacks();
+  const refresh = useCallback(async (strict = false) => {
+    const next = await (strict ? listPacksStrict() : listPacks());
     setPacks(next);
     return next;
   }, []);
@@ -142,7 +142,7 @@ export function Studio() {
     try {
       const outcome = await removeUserPackFlow(p.id, {
         deletePack: deleteUserPack,
-        refreshPacks: refresh,
+        refreshPacks: () => refresh(true),
         builtinPacks,
         currentPacks: () => packsRef.current,
         setPacks,
