@@ -28,7 +28,7 @@ import { GESTURES, SpringSet, addPoses, applyOffsets, idlePose, limitArmLift, re
  * it plays), plus smile/brow extras, lip sync and the cursor look.
  */
 
-/** Hikari emotion â†’ the default expressions Iki's rig declares. */
+/** Hikari emotion → the default expressions Iki's rig declares. */
 const EMOTION_TO_EXPRESSION: Partial<Record<Emotion, string>> = {
   joy: "smile",
   fun: "laugh",
@@ -139,7 +139,7 @@ export class IkiAvatar implements AvatarController {
       }
     }
     if (x1 < 0) return;
-    // Pixel â†’ model units under the default view (model box fitted, centred; GL rows bottom-up).
+    // Pixel → model units under the default view (model box fitted, centred; GL rows bottom-up).
     const mw = this.model.canvas.width, mh = this.model.canvas.height;
     const fit = Math.min(W / mw, H / mh);
     const toX = (x: number) => (x - W / 2) / fit, toY = (y: number) => (y - H / 2) / fit;
