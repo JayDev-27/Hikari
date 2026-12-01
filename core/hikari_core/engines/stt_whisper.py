@@ -16,7 +16,7 @@ from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_t
 from mlx_whisper.decoding import DecodingOptions, decode
 from mlx_whisper.transcribe import ModelHolder
 
-from ..audio import STT_RATE, resample
+from ..audio import STT_RATE, resample, split_windows
 from ..text.language import guess_language
 from . import Transcript
 
@@ -25,7 +25,7 @@ log = logging.getLogger("hikari.stt")
 # Nudges Whisper toward the scripts we want: Hindi in Devanagari, English words in Latin letters, and the name.
 _PROMPT = "Hi Hikari! Aaj kya plan hai? नमस्ते, आप कैसे हैं?"
 DEFAULT_REPO = "mlx-community/whisper-large-v3-turbo-q4"
-MAX_SECONDS = 30  # one push-to-talk utterance; longer audio keeps its last 30 s
+WINDOW_S = 30  # Whisper's fixed window; longer utterances are split (audio.split_windows) and joined
 
 
 class WhisperSTT:
@@ -41,22 +41,25 @@ class WhisperSTT:
     def warmup(self) -> None:
         self.transcribe(np.zeros(STT_RATE, dtype=np.float32), STT_RATE)
 
+    def _decode(self, model, audio: np.ndarray):
+        mel = log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=N_SAMPLES)
+        mel = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
+        result = decode(model, mel, DecodingOptions(language=None, without_timestamps=True, fp16=True,
+                                                     prompt=_PROMPT))
+        return result[0] if isinstance(result, list) else result
+
     def transcribe(self, samples: np.ndarray, rate: int) -> Transcript:
-        audio = resample(samples, rate, STT_RATE)[-MAX_SECONDS * STT_RATE:]
+        audio = resample(samples, rate, STT_RATE)
         with self._lock:
             model = self._model()
-            mel = log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=N_SAMPLES)
-            mel = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
-            result = decode(model, mel, DecodingOptions(language=None, without_timestamps=True, fp16=True,
-                                                         prompt=_PROMPT))
-        if isinstance(result, list):
-            result = result[0]
-        text = " ".join(result.text.split())
-        # Whisper hallucinates on near-silence ("Thank you."); trust its own no-speech estimate.
-        if result.no_speech_prob > 0.6 and result.avg_logprob < -0.5:
-            text = ""
+            results = [self._decode(model, piece) for piece in split_windows(audio, STT_RATE, WINDOW_S)]
+        # Whisper hallucinates on near-silence ("Thank you."); drop windows its own no-speech estimate rejects.
+        kept = [r for r in results if not (r.no_speech_prob > 0.6 and r.avg_logprob < -0.5)]
+        text = " ".join(" ".join(r.text.split()) for r in kept).strip()
+        whisper_lang = kept[0].language if kept else None
         language = guess_language(text) if text else "unknown"
-        if result.language == "hi" and language == "en":
+        if whisper_lang == "hi" and language == "en":
             language = "hinglish"
-        log.debug("whisper lang=%s → %s (no_speech %.2f): %r", result.language, language, result.no_speech_prob, text)
-        return Transcript(text=text, language=language, confidence=round(float(np.exp(result.avg_logprob)), 3))
+        confidence = round(float(np.exp(np.mean([r.avg_logprob for r in kept]))), 3) if kept else None
+        log.debug("whisper %d window(s) lang=%s → %s: %r", len(results), whisper_lang, language, text)
+        return Transcript(text=text, language=language, confidence=confidence)

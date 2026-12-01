@@ -12,8 +12,11 @@ Columns (ms since end of speech / end of typing):
   llm_first  first LLM token
   sentence   first sentence ready for TTS
   first_chunk  first tts.chunk sent
-  audible    first_chunk + the chunk's leading silence: when her voice starts (plus the app's output latency).
-             This is the number the 1.2 s target is about.
+  in_core    first_chunk + the chunk's leading silence: when her voice would start if playback were instant
+  audible    in_core + --output-latency-ms: when the user hears her. The 1.2 s target is checked against this.
+             The default, 160 ms, is the output latency measured with Bluetooth headphones on an M2
+             (docs/PLAN.md, `pnpm -F desktop avsync`). WebSocket delivery and WebAudio scheduling (a few ms)
+             are not included. Pass your own measurement (built-in speakers are usually far lower).
   total      tts.end
 """
 
@@ -46,7 +49,8 @@ TEXT = [
     ("text-en", "What should I cook for dinner tonight?"),
     ("text-hinglish", "Aaj ka plan kya hai yaar?"),
 ]
-COLUMNS = ["stt", "llm_first", "sentence", "first_chunk", "audible", "total"]
+COLUMNS = ["stt", "llm_first", "sentence", "first_chunk", "in_core", "audible", "total"]
+DEFAULT_OUTPUT_LATENCY_MS = 160
 
 
 def say_clip(voice: str, text: str, out: Path) -> tuple:
@@ -100,7 +104,7 @@ async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audi
         "first_chunk": first("tts.chunk"),
         "total": first("tts.end"),
         "first_chunk_audio_ms": next((p.get("durationMs") for _, ty, p in events if ty == "tts.chunk"), None),
-        "audible": next((t + leading_silence_ms(decode_pcm(p["pcm"], p["encoding"]), p["sampleRate"])
+        "in_core": next((t + leading_silence_ms(decode_pcm(p["pcm"], p["encoding"]), p["sampleRate"])
                          for t, ty, p in events if ty == "tts.chunk"), None),
         "heard": next((p["text"] for _, ty, p in events if ty == "stt.final"), None),
         "reply": " ".join(p["text"] for _, ty, p in events if ty == "tts.chunk"),
@@ -117,6 +121,8 @@ async def main() -> int:
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--json")
     ap.add_argument("--only", nargs="*", help="case names to run, e.g. voice-en text-en")
+    ap.add_argument("--output-latency-ms", type=float, default=DEFAULT_OUTPUT_LATENCY_MS,
+                    help="the app's audio output latency, added to in_core for the audible column (default 160)")
     ap.add_argument("-h", "--help", action="store_true")
     ours, rest = ap.parse_known_args()
     if ours.help:
@@ -159,12 +165,14 @@ async def main() -> int:
     for i in range(ours.runs):
         for case, audio in cases:
             r = await run_case(engines, stt_t, tts_t, case, audio)
+            r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)
             print(f"  {r['case']:15s} run {i}: first chunk {fmt(r['first_chunk'])} ms"
                   + (f"  ERROR {r['error']}" if r["error"] else ""), file=sys.stderr)
 
-    print(f"\nMedian of {ours.runs} runs (ms since end of input) — {engines.describe()}\n")
+    print(f"\nMedian of {ours.runs} runs (ms since end of input) — {engines.describe()}; "
+          f"audible = in_core + {ours.output_latency_ms:.0f} ms output latency\n")
     print("| case | " + " | ".join(COLUMNS) + " | first chunk audio | ≤ 1.2 s |")
     print("|---|" + "---:|" * len(COLUMNS) + "---:|:---:|")
     for case, _ in cases:

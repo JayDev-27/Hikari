@@ -54,6 +54,22 @@ class TestKokoroTiming:
             phoneme_timings("ab", [1, 2, 3])
 
 
+def test_split_windows_keeps_all_audio_and_cuts_in_quiet_spots():
+    from hikari_core.audio import split_windows
+
+    rate = 1000  # small rate keeps the test fast; the maths is rate-independent
+    x = np.full(70 * rate, 0.5, dtype=np.float32)  # 70 s of "speech"…
+    x[28 * rate : 28 * rate + 200] = 0.0  # …with pauses at 28 s and 56.5 s
+    x[int(56.5 * rate) : int(56.5 * rate) + 200] = 0.0
+    parts = split_windows(x, rate, max_s=30, search_s=3)
+    assert sum(len(p) for p in parts) == len(x)  # nothing dropped
+    assert all(len(p) <= 30 * rate for p in parts)
+    assert len(parts) == 3
+    assert 28 * rate <= len(parts[0]) <= 28 * rate + 200  # cut inside the first pause, not at 30 s
+    short = split_windows(x[: 10 * rate], rate)
+    assert len(short) == 1 and len(short[0]) == 10 * rate  # under 30 s: untouched
+
+
 def test_trim_silence_shifts_phonemes():
     from hikari_core.audio import leading_silence_ms, trim_silence
 

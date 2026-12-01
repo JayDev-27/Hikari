@@ -47,6 +47,25 @@ def read_wav(blob: bytes) -> tuple[np.ndarray, int]:
     return x, rate
 
 
+def split_windows(samples: np.ndarray, rate: int, max_s: float = 30.0, search_s: float = 3.0) -> list[np.ndarray]:
+    """Split audio into pieces of at most `max_s` for STT models with a fixed window (Whisper, Hima-ASR: 30 s).
+
+    Each cut goes at the quietest 20 ms frame in the last `search_s` of the window, so it rarely splits a word.
+    """
+    max_n, out, start = int(max_s * rate), [], 0
+    frame = max(1, int(0.02 * rate))
+    while len(samples) - start > max_n:
+        lo, hi = start + max_n - int(search_s * rate), start + max_n
+        seg = samples[lo:hi]
+        n = len(seg) // frame
+        energy = (seg[: n * frame].reshape(n, frame) ** 2).mean(axis=1)
+        cut = lo + int(np.argmin(energy)) * frame + frame // 2
+        out.append(samples[start:cut])
+        start = cut
+    out.append(samples[start:])
+    return [s for s in out if len(s)]
+
+
 def leading_silence_ms(samples: np.ndarray, rate: int, threshold: float = 0.01) -> float:
     """Time until the signal first reaches `threshold` (absolute amplitude)."""
     loud = np.flatnonzero(np.abs(samples) >= threshold)

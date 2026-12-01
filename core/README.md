@@ -120,22 +120,27 @@ its own voice clips with `say`:
 cd core && uv run python ../scripts/bench_pipeline.py [--runs 3] [--only voice-en text-en] [--llm-provider groq …]
 ```
 
-The column that matters is **audible**: when her voice starts, counted from the end of speech (or the end of typing).
-The app's audio output latency comes on top of it.
+Two columns matter, both counted from the end of speech (or the end of typing):
+- **in core:** when her voice would start if playback were instant.
+- **audible:** in core plus the app's audio output latency (`--output-latency-ms`, default 160 ms). This is what the
+  1.2 s target is checked against. 160 ms is the output latency measured with Bluetooth headphones on an M2
+  (`pnpm -F desktop avsync`, docs/PLAN.md). Built-in speakers are usually much lower, so pass your own measurement.
+  WebSocket delivery and WebAudio scheduling (a few ms) are not included.
 
 M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, median of 3 runs (2026-12-02). The Mac was also
-running other apps, so single runs vary by a few hundred ms.
+running other apps, so runs vary by a few hundred ms: an earlier run measured 1.02–1.18 s in core for all five cases.
 
-| Case | STT | LLM first token | first sentence | **audible** |
-|---|---:|---:|---:|---:|
-| voice, English | 0.16 s | 0.31 s | 0.60 s | **1.10 s** ✓ |
-| voice, Hindi | 0.17 s | 0.32 s | 0.61 s | **1.09 s** ✓ |
-| voice, Hinglish | 0.19 s | 0.34 s | 0.62 s | **1.13 s** ✓ |
-| text, English | — | 0.16 s | 0.57 s | **1.18 s** ✓ |
-| text, Hinglish | — | 0.16 s | 0.50 s | **1.02 s** ✓ |
+| Case | STT | LLM first token | first sentence | in core | **audible (+160 ms)** |
+|---|---:|---:|---:|---:|---:|
+| voice, English | 0.16 s | 0.42 s | 0.67 s | 1.13 s | **1.29 s** |
+| voice, Hindi | 0.17 s | 0.31 s | 0.58 s | 1.04 s | **1.20 s** |
+| voice, Hinglish | 0.20 s | 0.59 s | 0.83 s | 1.31 s | **1.47 s** |
+| text, English | — | 0.20 s | 0.65 s | 1.25 s | **1.41 s** |
+| text, Hinglish | — | 0.16 s | 0.75 s | 1.41 s | **1.57 s** |
 
-At the end of M0 these were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each change.
-With `--stt whisper`, voice turns take about 1.3 s longer.
+At the end of M0 the in-core times were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each
+change. With `--stt whisper`, voice turns take about 1.3 s longer. **The 1.2 s target is not met end to end with
+Bluetooth output yet.** The local LLM (~18 tok/s) is now the largest stage.
 
 These are push-to-talk turns measured from key release. Always-listening turns will add the VAD and turn-detection
 wait (~200–300 ms, research 03).

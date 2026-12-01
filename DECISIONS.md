@@ -2,16 +2,25 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
-## 2026-12-02 — M1 latency: under 1.2 s, Hima-ASR is the default STT (B)
+## 2026-12-02 — M1 latency: ~1.0–1.4 s in core, Hima-ASR is the default STT (B)
 
 - **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
-  `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **audible**, which is the
-  first chunk plus its leading silence. Voice clips come from macOS `say`, so it works on any Mac.
-- **Results:** first audible sound on an M2 16 GB, median of 3 runs:
-  - voice push-to-talk turns: **4.5–6.5 s → 1.09–1.13 s** (English, Hindi, Hinglish);
-  - text turns: **3.5–4.5 s → 1.02–1.18 s**.
-  - All five cases are under the 1.2 s M1 target. Always-listening will add the VAD and turn-detection wait.
-  - The Mac was also running other apps, so single runs vary by a few hundred ms.
+  `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **in core**, which is
+  the first chunk plus its leading silence. It also reports **audible**: in core plus the app's output latency
+  (`--output-latency-ms`).
+  - The default output latency is 160 ms, measured with Bluetooth on an M2 (PLAN, avsync). Codex's review pointed
+    out that comparing the in-core time alone with the 1.2 s target gave a misleading pass.
+  - Voice clips come from macOS `say`, so it works on any Mac.
+- **Results:** M2 16 GB, median of 3 runs:
+  - voice push-to-talk turns: **4.5–6.5 s → 1.04–1.31 s in core**;
+  - text turns: **3.5–4.5 s → 1.25–1.41 s in core**.
+  - An earlier run measured 1.02–1.18 s in core for all five cases. The Mac was also running other apps, so runs
+    vary by a few hundred ms.
+  - **With the 160 ms Bluetooth output latency, it's 1.20–1.57 s until the user hears her. So the 1.2 s target is
+    not met end to end yet.** Always-listening will also add the VAD and turn-detection wait.
+- **STT handles long utterances:** utterances over 30 s are split at the quietest point near each 30 s boundary
+  (`audio.split_windows`), transcribed piece by piece, and joined. The core keeps up to 60 s of push-to-talk audio.
+  The first version of the one-pass Whisper path, and of Hima, kept only the last 30 s (Codex review).
 - **Hima-ASR is the default STT (`--stt hima`), approved by the user on 2026-12-02.**
   - Speed: 0.15–0.19 s per utterance, against 1.4 s for Whisper.
   - Hindi is exact on the test clip. Hinglish is better than Whisper: English words stay in Latin letters

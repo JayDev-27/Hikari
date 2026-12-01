@@ -18,7 +18,7 @@ import threading
 import numpy as np
 from huggingface_hub import snapshot_download
 
-from ..audio import STT_RATE, resample
+from ..audio import STT_RATE, resample, split_windows
 from ..text.language import hima_language
 from . import Transcript
 from .vendor.hima_mlx import HimaMLX  # ImportError here = speech extra (mlx-lm) not installed
@@ -30,7 +30,7 @@ DEFAULT_REVISION = "d29cb7b2786e00f5c0fdcc9ae741181b3aca15ba"
 # Only what the trimmed loader reads (not the decision head or the repo's own hima_mlx.py).
 FILES = ["config.json", "model.safetensors", "mel_filters.npy", "tokenizer.json", "tokenizer_config.json",
          "preprocessor_config.json", "LICENSE", "NOTICE"]
-MAX_SECONDS = 30  # the model takes 1–30 s clips
+MAX_SECONDS = 30  # the model takes 1–30 s clips; longer utterances are split (audio.split_windows) and joined
 _TAG = re.compile(r"^\s*<(\w+) (\w+)>")
 
 
@@ -56,16 +56,22 @@ class HimaSTT:
     def warmup(self) -> None:
         self.transcribe(np.zeros(STT_RATE, dtype=np.float32), STT_RATE)
 
+    def _piece(self, m: HimaMLX, audio: np.ndarray) -> tuple[str, str | None]:
+        frames = m.listen(audio)
+        text, raw = m._write(frames)
+        tag = _TAG.match(raw)
+        tag_language = tag.group(1) if tag else None
+        if tag_language == "hindi":
+            text, _ = m._write(frames, "hi", "mixed")
+        return text, tag_language
+
     def transcribe(self, samples: np.ndarray, rate: int) -> Transcript:
-        audio = resample(samples, rate, STT_RATE)[-MAX_SECONDS * STT_RATE:]
+        audio = resample(samples, rate, STT_RATE)
         with self._lock:
             m = self._load()
-            frames = m.listen(audio)
-            text, raw = m._write(frames)
-            tag = _TAG.match(raw)
-            tag_language = tag.group(1) if tag else None
-            if tag_language == "hindi":
-                text, _ = m._write(frames, "hi", "mixed")
+            pieces = [self._piece(m, p) for p in split_windows(audio, STT_RATE, MAX_SECONDS)]
+        text = " ".join(t for t, _ in pieces if t)
+        tag_language = next((lang for t, lang in pieces if t and lang), None)
         language = hima_language(tag_language, text) if text else "unknown"
-        log.debug("hima tag=%s → %s: %r", tag_language, language, text)
+        log.debug("hima %d window(s) tag=%s → %s: %r", len(pieces), tag_language, language, text)
         return Transcript(text=text, language=language)
