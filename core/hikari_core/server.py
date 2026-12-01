@@ -86,6 +86,7 @@ class Hub:
         # in the app, so a later barge_in trims that entry to what was heard. Cleared when the next turn starts.
         self.last_reply: tuple[str, Turn, dict | None] | None = None
         self.turn_lock = asyncio.Lock()
+        self._prime_task: asyncio.Task | None = None
 
     # ---------- sending ----------
 
@@ -131,6 +132,7 @@ class Hub:
                 self.character = Character(p.id, p.displayName, p.persona,
                                            p.defaultLanguage.root if p.defaultLanguage else None)
                 log.info("character: %s (%s), persona %d chars", p.displayName, p.id, len(p.persona))
+                self.prime_llm()
             case "audio.in.chunk":
                 await self.on_audio(client, p)
             case "turn.end":
@@ -206,9 +208,7 @@ class Hub:
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             char = self.character
             history = self.history.setdefault(char.id, [])
-            messages = [{"role": "system", "content": system_prompt(char.persona, char.display_name,
-                                                                     char.default_language)},
-                        *history[-2 * self.cfg.history_turns:]]
+            messages = [{"role": "system", "content": self._system_prompt()}, *history[-2 * self.cfg.history_turns:]]
 
             async def emit(type_: str, payload: dict) -> None:
                 await self.broadcast(type_, payload, requester, turn_id)
@@ -218,6 +218,19 @@ class Hub:
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
             self.turn_task.add_done_callback(lambda t, tr=turn, cid=char.id: self._finished(tr, cid, t))
+
+    def _system_prompt(self) -> str:
+        c = self.character
+        return system_prompt(c.persona, c.display_name, c.default_language)
+
+    def prime_llm(self) -> None:
+        """Warm the LLM's prompt cache with the current character's system prompt, in the background."""
+        prime = getattr(self.engines.llm, "prime", None)
+        if prime is None:
+            return
+        if self._prime_task and not self._prime_task.done():
+            self._prime_task.cancel()
+        self._prime_task = asyncio.create_task(prime(self._system_prompt()))
 
     def _finished(self, turn: Turn, char_id: str, task: asyncio.Task) -> None:
         if task.cancelled():
@@ -283,6 +296,9 @@ class Hub:
         llm_warm = getattr(self.engines.llm, "warmup", None)
         if llm_warm:
             await llm_warm()
+        self.prime_llm()
+        if self._prime_task:
+            await self._prime_task
         log.info("models ready in %.1f s", time.monotonic() - t0)
 
 
@@ -295,8 +311,9 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         log.info("engines: %s", engines.describe())
         task = asyncio.create_task(hub.warmup()) if warmup else None
         yield
-        if task:
-            task.cancel()
+        for t in (task, hub._prime_task):
+            if t:
+                t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")
 
     app = FastAPI(title="Hikari core", version=PROTOCOL_VERSION, lifespan=lifespan)

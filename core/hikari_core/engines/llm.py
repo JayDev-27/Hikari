@@ -24,7 +24,9 @@ class OllamaLLM:
         self.name = "ollama"
         self.base_url = base_url.rstrip("/")
         self.model = model
-        self.options = {"temperature": temperature, "num_predict": max_tokens}
+        # 8k context covers the system prompt + 12 turns of history; Ollama's default for some models is 64k+,
+        # which costs memory on an 8–16 GB Mac for nothing.
+        self.options = {"temperature": temperature, "num_predict": max_tokens, "num_ctx": 8192}
 
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
         body = {"model": self.model, "messages": messages, "stream": True, "think": False, "options": self.options,
@@ -45,6 +47,11 @@ class OllamaLLM:
                         if delta:
                             yield delta
                         if msg.get("done"):
+                            ns = 1e6
+                            log.debug("ollama: load %.0f ms, prompt %d tok in %.0f ms, %d tok at %.1f tok/s",
+                                      msg.get("load_duration", 0) / ns, msg.get("prompt_eval_count", 0),
+                                      msg.get("prompt_eval_duration", 0) / ns, msg.get("eval_count", 0),
+                                      msg.get("eval_count", 0) / max(msg.get("eval_duration", 1) / 1e9, 1e-9))
                             return
         except httpx.ConnectError as e:
             raise LLMError(f"can't reach Ollama at {self.base_url} — is it running? ({e})") from e
@@ -57,6 +64,20 @@ class OllamaLLM:
                                   json={"model": self.model, "prompt": "", "keep_alive": "30m"})
         except httpx.HTTPError as e:
             log.warning("ollama warmup failed: %s", e)
+
+    async def prime(self, system: str) -> None:
+        """Process the system prompt once (1 output token) so Ollama's prompt cache holds it before the first turn.
+
+        Without this, the first reply after start-up or a character switch pays for the whole prompt (~1–3 s).
+        """
+        body = {"model": self.model, "stream": False, "think": False, "keep_alive": "30m",
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": "hi"}],
+                "options": {**self.options, "num_predict": 1}}
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                await client.post(f"{self.base_url}/api/chat", json=body)
+        except httpx.HTTPError as e:
+            log.debug("ollama prime failed: %s", e)
 
 
 class OpenAICompatLLM:

@@ -2,6 +2,45 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-02 — M1 latency, first pass (B)
+
+- **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
+  `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **audible**, which is the
+  first chunk plus its leading silence. Voice clips come from macOS `say`, so it works on any Mac.
+- **Results:** first audible sound on an M2 16 GB, median of 3 runs:
+  - voice: **4.5–6.5 s → 2.5–3.6 s**;
+  - English text: **→ 1.04 s**, under the 1.2 s target;
+  - Hinglish text: **→ 1.95 s**.
+  - The Mac was also running other apps, so single runs vary by ±0.5 s.
+- **What changed, and what each change saved:**
+  1. **Whisper: one encoder pass instead of two (−1.3 s).** `mlx_whisper.transcribe()` encodes the 30 s window
+     once to detect the language and again to decode. The core now calls `decoding.decode` once, with language
+     detection inside that pass. The text is identical on the test clips: 2.7 s → 1.4 s.
+  2. **Kokoro's leading silence is trimmed (−0.3 s audible).** Each chunk starts with ~0.3 s of silence and ends with
+     more. `trim_silence` keeps 30 ms in front and 120 ms behind, and shifts the phoneme timings to match. This also
+     tightens the gaps between sentences.
+  3. **The first chunk is shorter (−0.1–0.3 s).** The first chunk of a reply may end at a comma after 10 characters,
+     or at a word break after 48. The prompt asks for a short opening reaction ("Oh, nice!").
+  4. **Ollama's prompt cache is primed (first turn).** At warmup and on every `character.select`, the core processes
+     the system prompt once, with a single output token. The first reply after start-up or a character switch no
+     longer pays ~1–3 s for the prompt.
+  5. **Ollama context set to `num_ctx` 8192.** Ollama's default for `qwen3.5:4b` is 64k, which costs memory for
+     nothing.
+- **Tried and rejected:**
+  - **Short-context Whisper:** encoding only the real audio length, like whisper.cpp's `audio_ctx`, took ~0.25 s
+    instead of 1.4 s. Large-v3-turbo then loops on repeats and misreads names ("Hickory").
+  - **fp16 Whisper:** only ~0.1 s faster, for 1.6 GB.
+  - **Kokoro on MPS:** much slower, because it competes with Ollama for the GPU.
+  - **`qwen3.5:4b-q4_K_M`:** the research's tag. Ollama runs it with llama.cpp, which reprocessed the prompt on every
+    turn (1.7–2.2 s) at about the same 18 tok/s. The default `qwen3.5:4b` (nvfp4, MLX runner) stays.
+  - **Fewer CPU threads for Kokoro:** no measurable change.
+- **What's left:**
+  - **STT, ~1.4 s.** Whisper is now the largest stage. Research 03's pick, Hima-ASR (MLX 4-bit, est. ~0.2 s on an
+    M2), is not integrated yet: it ships its own inference module (`hima_mlx.py`) in the model repo, and running
+    downloaded code is waiting for the user's OK.
+  - **The local LLM, ~18 tok/s on an M2.** The first sentence takes 0.3–0.8 s after the first token. A cloud provider
+    (`--llm-provider groq`, already supported) wasn't measured because it needs the user's API key.
+
 ## 2026-12-01 — Core M0 (B): first real turn, model picks, no schema change
 
 - **Stack as planned:** Python 3.12 + uv + FastAPI/uvicorn in `core/`. Pydantic models are generated from

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .audio import encode_pcm16
+from .audio import encode_pcm16, trim_silence
 from .engines import Engines
 from .engines.llm import LLMError
 from .text.language import guess_language
@@ -167,6 +167,7 @@ class Turn:
                 speech = await asyncio.to_thread(self.engines.tts.synthesize, text, user_lang)
                 if len(speech.samples) == 0:
                     continue
+                speech.samples, speech.phonemes = trim_silence(speech.samples, speech.rate, speech.phonemes)
                 duration_ms = round(len(speech.samples) / speech.rate * 1000, 1)
                 for cue, ratio in [(c, 0.0) for c in carried] + placed:
                     await self._emit_cue(cue, seq, _gesture_at_ms(speech.phonemes, duration_ms, ratio))

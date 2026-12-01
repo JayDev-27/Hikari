@@ -54,6 +54,31 @@ class TestKokoroTiming:
             phoneme_timings("ab", [1, 2, 3])
 
 
+def test_trim_silence_shifts_phonemes():
+    from hikari_core.audio import leading_silence_ms, trim_silence
+
+    rate = 24000
+    x = np.zeros(rate, dtype=np.float32)  # 1 s: silence, 0.4–0.6 s tone, silence
+    x[int(0.4 * rate):int(0.6 * rate)] = 0.5
+    ph = [{"p": "sil", "start": 0.0, "end": 400.0}, {"p": "a", "start": 400.0, "end": 600.0, "stress": 1.0},
+          {"p": "sil", "start": 600.0, "end": 1000.0}]
+    y, out = trim_silence(x, rate, ph)
+    assert leading_silence_ms(y, rate) == pytest.approx(30, abs=1)
+    assert len(y) / rate * 1000 == pytest.approx(30 + 200 + 120, abs=1)
+    assert out[0] == {"p": "sil", "start": 0.0, "end": 30.0}
+    assert out[1] == {"p": "a", "start": 30.0, "end": 230.0, "stress": 1.0}
+    assert out[-1]["end"] <= 350.0
+
+
+def test_trim_silence_leaves_silent_or_tight_audio_alone():
+    from hikari_core.audio import trim_silence
+
+    z = np.zeros(2400, dtype=np.float32)
+    assert trim_silence(z, 24000, [])[0] is z
+    tone = np.full(2400, 0.5, dtype=np.float32)
+    assert trim_silence(tone, 24000, [{"p": "a", "start": 0.0, "end": 100.0}])[0] is tone
+
+
 def test_heard_text_trims_to_what_played():
     spoken = [Spoken(0, "Hello there!", 1000), Spoken(1, "one two three four", 2000)]
     assert heard_text(spoken, 1, 1000) == "Hello there! one two…"

@@ -47,6 +47,36 @@ def read_wav(blob: bytes) -> tuple[np.ndarray, int]:
     return x, rate
 
 
+def leading_silence_ms(samples: np.ndarray, rate: int, threshold: float = 0.01) -> float:
+    """Time until the signal first reaches `threshold` (absolute amplitude)."""
+    loud = np.flatnonzero(np.abs(samples) >= threshold)
+    return (loud[0] if len(loud) else len(samples)) / rate * 1000
+
+
+def trim_silence(samples: np.ndarray, rate: int, phonemes: list[dict], keep_lead_ms: float = 30,
+                 keep_tail_ms: float = 120, threshold: float = 0.01) -> tuple[np.ndarray, list[dict]]:
+    """Cut long leading/trailing silence from a TTS chunk and shift its phoneme timings to match.
+
+    Kokoro pads each chunk with ~0.3 s of silence at the start; trimming it makes the first sound reach the user
+    sooner and sentences join without dead air. Phonemes are clamped to the trimmed audio.
+    """
+    loud = np.flatnonzero(np.abs(samples) >= threshold)
+    if len(loud) == 0:
+        return samples, phonemes
+    start = max(0, int(loud[0] - keep_lead_ms * rate / 1000))
+    end = min(len(samples), int(loud[-1] + keep_tail_ms * rate / 1000) + 1)
+    if start == 0 and end == len(samples):
+        return samples, phonemes
+    shift = start / rate * 1000
+    dur = (end - start) / rate * 1000
+    out: list[dict] = []
+    for p in phonemes:
+        s, e = max(0.0, p["start"] - shift), min(dur, p["end"] - shift)
+        if e > s:
+            out.append({**p, "start": round(s, 1), "end": round(e, 1)})
+    return samples[start:end], out
+
+
 def loudness_phonemes(samples: np.ndarray, rate: int, win_ms: int = 40) -> list[dict]:
     """Pseudo-phonemes from loudness, for engines without timings (same idea as the dev fake core).
 

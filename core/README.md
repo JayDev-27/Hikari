@@ -64,7 +64,7 @@ Each flag can also be set with an environment variable.
 | Flag | Env | Default |
 |---|---|---|
 | `--port` | `HIKARI_PORT` | `8765` |
-| `--stt-model` | `HIKARI_STT_MODEL` | `mlx-community/whisper-large-v3-turbo-q4` (`mlx-community/whisper-large-v3-turbo` is about 0.5 s faster per turn on an M2, but 1.6 GB) |
+| `--stt-model` | `HIKARI_STT_MODEL` | `mlx-community/whisper-large-v3-turbo-q4` (fp16 `whisper-large-v3-turbo` is 1.6 GB and only ~0.1 s faster) |
 | `--voice-en` / `--voice-hi` | `HIKARI_VOICE_EN` / `HIKARI_VOICE_HI` | `af_heart` / `hf_alpha` ([Kokoro voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)) |
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |
 | `--log-level` | `HIKARI_LOG_LEVEL` | `INFO` |
@@ -110,14 +110,30 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
   - Voice Lab returns `error voice_lab.not_implemented` (M6);
   - tools (M7).
 
-## Measured (M2, 16 GB, warm models, local `qwen3.5:4b`)
+## Latency
 
-| Stage | Time |
-|---|---|
-| Whisper STT, 2 s utterance | 2.3–2.8 s (Whisper always encodes a 30 s window) |
-| Ollama first token | 0.6–2.2 s |
-| Kokoro, one sentence (CPU, while the LLM generates) | 0.3–1.5 s |
-| **First audio after end of speech** | **≈ 4–6 s (voice) · 3.5–4.5 s (text)** |
+Measure it on your Mac. The script runs the real pipeline with the same engines and flags as `hikari-core`, and makes
+its own voice clips with `say`:
 
-This is well above the 1.2 s M1 target. The M1 work is: Hima-ASR or streaming STT, smart-turn,
-`scripts/bench_pipeline.py`, and a cloud LLM option for the Standard profile.
+```bash
+cd core && uv run python ../scripts/bench_pipeline.py [--runs 3] [--only voice-en text-en] [--llm-provider groq …]
+```
+
+The column that matters is **audible**: when her voice starts, counted from the end of speech (or the end of typing).
+The app's audio output latency comes on top of it.
+
+M2 16 GB, warm models, local `qwen3.5:4b`, median of 3 runs (2026-12-02). The Mac was also running other apps, so
+single runs vary by ±0.5 s.
+
+| Case | STT | LLM first token | first sentence | **audible** |
+|---|---:|---:|---:|---:|
+| voice, English | 1.40 s | 1.66 s | 2.00 s | **2.48 s** |
+| voice, Hindi | 1.39 s | 1.97 s | 2.30 s | **2.77 s** |
+| voice, Hinglish | 1.44 s | 2.02 s | 2.85 s | **3.57 s** |
+| text, English | — | 0.21 s | 0.55 s | **1.04 s** ✓ |
+| text, Hinglish | — | 0.53 s | 1.24 s | **1.95 s** |
+
+At the end of M0 these were 4.5–6.5 s for voice and 3.5–4.5 s for text (DECISIONS 2026-12-02 lists each change).
+
+Voice turns are still above the 1.2 s target, and Whisper's ~1.4 s is now the largest part. That is why research 03
+picks Hima-ASR instead (estimated ~0.2 s on an M2).

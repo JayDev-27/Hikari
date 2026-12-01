@@ -233,6 +233,26 @@ def test_character_switch_cancels_running_turn():
     assert "You are Mao" in llm.calls[-1][0]["content"]
 
 
+def test_character_select_primes_the_llm_prompt_cache():
+    class PrimingLLM(RecordingLLM):
+        def __init__(self):
+            super().__init__()
+            self.primed: list[str] = []
+
+        async def prime(self, system: str) -> None:
+            self.primed.append(system)
+
+    llm = PrimingLLM()
+    client, _ = make_client(llm=llm)
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": "# Mao\nA cat girl."}))
+        ws.send_json(env("text.in", {"text": "echo: hi"}))
+        until_done(ws)
+    assert llm.primed and "You are Mao" in llm.primed[-1]
+    assert llm.primed[-1] == llm.calls[-1][0]["content"]  # exactly the prompt the turn then used
+
+
 def test_zero_intensity_cue_is_kept(assert_valid):
     client, _ = make_client(llm=RecordingLLM(reply="[joy:0] Hello there."))
     with client.websocket_connect("/ws") as ws:

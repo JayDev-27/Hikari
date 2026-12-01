@@ -30,6 +30,7 @@ Rust via rustup (`source ~/.cargo/env`). Python via [uv](https://docs.astral.sh/
 | Core tests / lint / generated models (B) | `cd core && uv run pytest` · `uv run ruff check .` · `uv run python ../scripts/gen_protocol.py [--check]` (Pydantic from the schema) |
 | Fake core for the app (dev stand-in, no models) | `pnpm -F desktop fake-core` (echoes your voice; `console --say` makes Hikari speak via macOS `say`) |
 | Talk to the core without the app (B) | `pnpm -F desktop console [--say "…" \| --wav f.wav]` — see `apps/desktop/dev/protocol-console/README.md` |
+| Turn latency per stage, on this Mac (B) | `cd core && uv run python ../scripts/bench_pipeline.py [--runs 3] [core flags…]` ("audible" column = when her voice starts; target ≤ 1.2 s) |
 
 ## Conventions
 

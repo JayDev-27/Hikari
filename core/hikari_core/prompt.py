@@ -30,6 +30,8 @@ def system_prompt(persona: str, display_name: str = "Hikari", default_language: 
 
 How to reply:
 - This is a spoken conversation. Keep replies short: one to three sentences, unless the user asks for more.
+- Open with a short natural reaction of two to five words that ends in a comma or full stop ("Oh, nice!",
+  "Hmm, let me think."), then say the rest.
 - Plain spoken words only: no markdown, lists, emoji, URLs or *stage directions*.
 - Reply in the language the user just used (English, Hindi or Hinglish). Write Hindi in Devanagari and
   Hinglish in Latin letters. {lang}

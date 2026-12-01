@@ -56,6 +56,18 @@ class TestSentences:
         parts = split_stream("Aaj hum kuch special banate hain, maybe paratha, ya chicken. Theek hai?", eager=True)
         assert parts == ["Aaj hum kuch special banate hain,", "maybe paratha, ya chicken.", "Theek hai?"]
 
+    def test_eager_first_chunk_cuts_long_unpunctuated_opening_at_a_word(self):
+        text = "So I was thinking we could go for a long walk by the river and then get dinner. Okay?"
+        parts = split_stream(text, eager=True)
+        assert parts[0] == "So I was thinking we could go for a long walk"
+        assert len(parts[0]) <= 48 and parts[1].startswith("by the river")
+        assert parts[-1] == "Okay?"
+
+    def test_eager_short_reaction_is_its_own_chunk(self):
+        assert split_stream("Oh, nice! Let's go then.", eager=True) == ["Oh, nice!", "Let's go then."]
+        first = split_stream("Hmm, let me think about that one, okay.", eager=True)[0]
+        assert first == "Hmm, let me think about that one,"
+
     def test_eager_never_cuts_inside_numbers(self):
         assert split_stream("That will be 10,000 rupees only. Ok.", eager=True) == [
             "That will be 10,000 rupees only.", "Ok."]

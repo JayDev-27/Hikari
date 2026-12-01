@@ -16,8 +16,11 @@ _ABBREV = re.compile(r"(?:\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e)|\b[A
 
 MIN_CHARS = 2  # ignore fragments like "…" on their own
 MAX_CHARS = 220  # very long sentences are cut at a comma/space so TTS starts sooner
-FIRST_SOFT_MIN = 20  # the first chunk of a reply may end at a comma/dash: first audio sooner
-_SOFT = re.compile(r"[,;]\s+|\s?[—–]\s?| - ")
+# The first chunk of a reply is what the user waits for, and TTS time grows with its length, so it may end early:
+# at a comma/dash after FIRST_SOFT_MIN chars, or at a word break once it passes FIRST_MAX_CHARS with no punctuation.
+FIRST_SOFT_MIN = 10
+FIRST_MAX_CHARS = 48
+_SOFT = re.compile(r"[,;:]\s+|\s?[—–]\s?| - ")
 
 
 class SentenceSplitter:
@@ -53,6 +56,10 @@ class SentenceSplitter:
             for m in _SOFT.finditer(self.buf):
                 if m.start() >= FIRST_SOFT_MIN and m.end() < len(self.buf):
                     return m.end()
+            if len(self.buf) > FIRST_MAX_CHARS:
+                i = self.buf.rfind(" ", 0, FIRST_MAX_CHARS)
+                if i >= FIRST_MAX_CHARS // 2:
+                    return i + 1
         if len(self.buf) > self.max_chars:
             window = self.buf[: self.max_chars]
             for sep in (", ", "; ", ": ", " — ", " "):
