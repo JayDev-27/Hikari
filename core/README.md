@@ -127,16 +127,23 @@ Two columns matter, both counted from the end of speech (or the end of typing):
   (`pnpm -F desktop avsync`, docs/PLAN.md). Built-in speakers are usually much lower, so pass your own measurement.
   WebSocket delivery and WebAudio scheduling (a few ms) are not included.
 
-M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, median of 3 runs (2026-12-02). The Mac was also
-running other apps, so runs vary by a few hundred ms: an earlier run measured 1.02–1.18 s in core for all five cases.
+Each turn uses a production-sized prompt: a real persona (`--character`, default `hiyori`) and a full conversation
+history (`--history`, default 12 exchanges, the core's maximum).
+
+M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, persona hiyori with 12 earlier exchanges, median of 3
+runs (2026-12-02). The Mac was also running other apps, so runs vary by a few hundred ms. Other runs today measured
+1.0–1.4 s in core.
 
 | Case | STT | LLM first token | first sentence | in core | **audible (+160 ms)** |
 |---|---:|---:|---:|---:|---:|
-| voice, English | 0.16 s | 0.42 s | 0.67 s | 1.13 s | **1.29 s** |
-| voice, Hindi | 0.17 s | 0.31 s | 0.58 s | 1.04 s | **1.20 s** |
-| voice, Hinglish | 0.20 s | 0.59 s | 0.83 s | 1.31 s | **1.47 s** |
-| text, English | — | 0.20 s | 0.65 s | 1.25 s | **1.41 s** |
-| text, Hinglish | — | 0.16 s | 0.75 s | 1.41 s | **1.57 s** |
+| voice, English | 0.15 s | 0.24 s | 0.69 s | 1.20 s | **1.36 s** |
+| voice, Hindi | 0.17 s | 0.26 s | 0.51 s | 0.99 s | **1.15 s** ✓ |
+| voice, Hinglish | 0.19 s | 0.34 s | 0.59 s | 1.06 s | **1.22 s** |
+| text, English | — | 0.16 s | 0.55 s | 1.10 s | **1.26 s** |
+| text, Hinglish | — | 0.10 s | 0.34 s | 0.82 s | **0.98 s** ✓ |
+
+Ollama's prompt cache keeps the long persona and history prefix cheap, so the LLM's first token arrives 0.1–0.35 s
+after the end of input.
 
 At the end of M0 the in-core times were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each
 change. With `--stt whisper`, voice turns take about 1.3 s longer. **The 1.2 s target is not met end to end with

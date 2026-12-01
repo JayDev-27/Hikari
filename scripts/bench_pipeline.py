@@ -7,6 +7,10 @@ Runs the real turn pipeline (core/hikari_core/pipeline.py) in-process with the s
 any core flag works (`--engines say`, `--llm-provider groq`, `--stt-model …`, `--tts-device mps`). Voice cases are
 made with macOS `say` (English, Hindi, and Hinglish with English words), so no recordings are needed.
 
+Each turn gets a production-sized prompt: a real character's persona.md (`--character`, default hiyori) and a full
+conversation history (`--history`, default 12 exchanges = the core's maximum), like `Hub.start_turn` builds once a
+conversation is under way. `--character none --history 0` measures a first turn with no persona.
+
 Columns (ms since end of speech / end of typing):
   stt        speech-to-text finished (voice turns only)
   llm_first  first LLM token
@@ -51,6 +55,17 @@ TEXT = [
 ]
 COLUMNS = ["stt", "llm_first", "sentence", "first_chunk", "in_core", "audible", "total"]
 DEFAULT_OUTPUT_LATENCY_MS = 160
+REPO = Path(__file__).resolve().parent.parent
+# Typical earlier exchanges (short spoken lines, mixed languages), cycled to fill the history.
+HISTORY = [
+    ("Good morning! I slept really badly last night.", "Oh no, that sounds rough. Was it the noise again, or were "
+     "you up thinking about work? Maybe a short walk later would help."),
+    ("Kal office mein bahut kaam tha yaar.", "Arre, sach mein? Thoda break lo aaj, chai pi lo. Batao, kaunsa kaam "
+     "sabse zyada pareshan kar raha hai?"),
+    ("Can you remind me to call my mom this evening?", "Of course! I'll nudge you around seven. Tell her I said hi, "
+     "okay?"),
+    ("आज मौसम बहुत अच्छा है।", "हाँ, बिल्कुल! थोड़ी देर बाहर बैठ जाओ, धूप अच्छी लगेगी।"),
+]
 
 
 def say_clip(voice: str, text: str, out: Path) -> tuple:
@@ -75,7 +90,20 @@ class Timed:
             self.calls.append(((s - self.t0) * 1000, (time.monotonic() - self.t0) * 1000))
 
 
-async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio) -> dict:
+def prompt_messages(character: str, history: int, history_turns: int) -> list[dict[str, str]]:
+    """System prompt + history shaped like Hub.start_turn's (it keeps the last 2 * history_turns messages)."""
+    persona, name = "", "Hikari"
+    if character != "none":
+        persona = (REPO / "characters" / character / "persona.md").read_text()
+        name = character.replace("-", " ").title()
+    msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt(persona, name)}]
+    for i in range(min(history, history_turns)):
+        user, her = HISTORY[i % len(HISTORY)]
+        msgs += [{"role": "user", "content": user}, {"role": "assistant", "content": her}]
+    return msgs
+
+
+async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list) -> dict:
     events: list[tuple[float, str, dict]] = []
     t0 = time.monotonic()
 
@@ -85,7 +113,7 @@ async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audi
     for t in (stt_t, tts_t):
         if t:
             t.t0, t.calls = t0, []
-    turn = Turn(engines, emit, "bench", [{"role": "system", "content": system_prompt("")}])
+    turn = Turn(engines, emit, "bench", messages)
     turn.t0 = t0
     if audio is not None:
         await turn.run_audio(audio[0], audio[1], "push_to_talk")
@@ -121,6 +149,8 @@ async def main() -> int:
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--json")
     ap.add_argument("--only", nargs="*", help="case names to run, e.g. voice-en text-en")
+    ap.add_argument("--character", default="hiyori", help="persona from characters/<id>/persona.md, or none")
+    ap.add_argument("--history", type=int, default=12, help="earlier exchanges in the prompt (core keeps up to 12)")
     ap.add_argument("--output-latency-ms", type=float, default=DEFAULT_OUTPUT_LATENCY_MS,
                     help="the app's audio output latency, added to in_core for the audible column (default 160)")
     ap.add_argument("-h", "--help", action="store_true")
@@ -150,6 +180,10 @@ async def main() -> int:
     llm_warm = getattr(engines.llm, "warmup", None)
     if llm_warm:
         await llm_warm()
+    messages = prompt_messages(ours.character, ours.history, cfg.history_turns)
+    prime = getattr(engines.llm, "prime", None)
+    if prime:  # what the core does on character.select
+        await prime(messages[0]["content"])
 
     cases: list[tuple[tuple, object]] = []
     with tempfile.TemporaryDirectory(prefix="hikari-bench-") as tmp:
@@ -161,10 +195,10 @@ async def main() -> int:
     rows: list[dict] = []
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
-        await run_case(engines, stt_t, tts_t, case, audio)
+        await run_case(engines, stt_t, tts_t, case, audio, messages)
     for i in range(ours.runs):
         for case, audio in cases:
-            r = await run_case(engines, stt_t, tts_t, case, audio)
+            r = await run_case(engines, stt_t, tts_t, case, audio, messages)
             r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)
@@ -172,7 +206,8 @@ async def main() -> int:
                   + (f"  ERROR {r['error']}" if r["error"] else ""), file=sys.stderr)
 
     print(f"\nMedian of {ours.runs} runs (ms since end of input) — {engines.describe()}; "
-          f"audible = in_core + {ours.output_latency_ms:.0f} ms output latency\n")
+          f"audible = in_core + {ours.output_latency_ms:.0f} ms output latency; prompt: persona {ours.character}, "
+          f"{(len(messages) - 1) // 2} earlier exchanges\n")
     print("| case | " + " | ".join(COLUMNS) + " | first chunk audio | ≤ 1.2 s |")
     print("|---|" + "---:|" * len(COLUMNS) + "---:|:---:|")
     for case, _ in cases:

@@ -11,13 +11,17 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
   - The default output latency is 160 ms, measured with Bluetooth on an M2 (PLAN, avsync). Codex's review pointed
     out that comparing the in-core time alone with the 1.2 s target gave a misleading pass.
   - Voice clips come from macOS `say`, so it works on any Mac.
-- **Results:** M2 16 GB, median of 3 runs:
-  - voice push-to-talk turns: **4.5–6.5 s → 1.04–1.31 s in core**;
-  - text turns: **3.5–4.5 s → 1.25–1.41 s in core**.
-  - An earlier run measured 1.02–1.18 s in core for all five cases. The Mac was also running other apps, so runs
-    vary by a few hundred ms.
-  - **With the 160 ms Bluetooth output latency, it's 1.20–1.57 s until the user hears her. So the 1.2 s target is
-    not met end to end yet.** Always-listening will also add the VAD and turn-detection wait.
+- **Results:** M2 16 GB, median of 3 runs.
+  - Prompts are production-sized: persona hiyori plus 12 earlier exchanges. Codex's review pointed out that an
+    empty prompt understated the LLM's time; the benchmark now uses `--character` and `--history`.
+  - voice push-to-talk turns: **4.5–6.5 s → 0.99–1.20 s in core**;
+  - text turns: **3.5–4.5 s → 0.82–1.10 s in core**.
+  - Ollama's prompt cache keeps the long prefix cheap: the first token arrives 0.1–0.35 s after the end of input.
+  - Other runs the same day measured 1.0–1.4 s in core. The Mac was also running other apps, so runs vary by a few
+    hundred ms.
+  - **With the 160 ms Bluetooth output latency, it's 0.98–1.36 s until the user hears her. Two of five cases meet
+    1.2 s, so the target is not met end to end yet.** Always-listening will also add the VAD and turn-detection
+    wait.
 - **STT handles long utterances:** utterances over 30 s are split at the quietest point near each 30 s boundary
   (`audio.split_windows`), transcribed piece by piece, and joined. The core keeps up to 60 s of push-to-talk audio.
   The first version of the one-pass Whisper path, and of Hima, kept only the last 30 s (Codex review).
