@@ -1,0 +1,282 @@
+"""End-to-end over the real WebSocket endpoint with mock engines (no models)."""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from hikari_core.audio import encode_pcm16
+from hikari_core.config import Config
+from hikari_core.engines import Engines
+from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+from hikari_core.protocol import PROTOCOL_VERSION
+from hikari_core.server import create_app
+
+TERMINAL = {"tts.end", "turn.end"}
+
+
+def env(type_: str, payload: dict, **kw) -> dict:
+    return {"v": PROTOCOL_VERSION, "type": type_, "ts": time.time() * 1000, "payload": payload, **kw}
+
+
+class RecordingLLM(MockLLM):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.calls: list[list[dict]] = []
+
+    async def stream(self, messages):
+        self.calls.append(messages)
+        async for d in super().stream(messages):
+            yield d
+
+
+class SlowTTS(MockTTS):
+    """Takes long enough per sentence that a barge-in lands mid-reply."""
+
+    def synthesize(self, text, language):
+        time.sleep(0.15)
+        return super().synthesize(text, language)
+
+
+def make_client(llm=None, tts=None, stt=None) -> tuple[TestClient, RecordingLLM]:
+    llm = llm or RecordingLLM()
+    engines = Engines(stt=stt or MockSTT(), llm=llm, tts=tts or MockTTS())
+    app = create_app(Config(engines="mock"), engines=engines, warmup=False)
+    return TestClient(app), llm
+
+
+def hello(ws, role="ui", version=PROTOCOL_VERSION) -> dict:
+    ws.send_json(env("hello", {"role": role, "protocolVersion": version}))
+    return ws.receive_json()
+
+
+def until_done(ws, limit: int = 500) -> list[dict]:
+    frames = []
+    for _ in range(limit):
+        f = ws.receive_json()
+        frames.append(f)
+        if f["type"] in TERMINAL:
+            # the state:idle that follows tts.end
+            if f["type"] == "tts.end" and f["payload"].get("reason") in ("complete", "error"):
+                frames.append(ws.receive_json())
+            return frames
+    raise AssertionError("turn never finished")
+
+
+def test_hello_handshake(assert_valid):
+    client, _ = make_client()
+    with client.websocket_connect("/ws") as ws:
+        h = hello(ws)
+        assert h["type"] == "hello" and h["payload"]["role"] == "core"
+        assert h["payload"]["protocolVersion"] == PROTOCOL_VERSION
+        assert_valid([h])
+
+
+def test_major_version_mismatch_is_rejected():
+    client, _ = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws, version="1.0.0")
+        err = ws.receive_json()
+        assert err["type"] == "error" and err["payload"]["code"] == "protocol_mismatch"
+
+
+def test_text_turn_full_sequence(assert_valid):
+    client, _ = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "hello"}))
+        frames = until_done(ws)
+    assert_valid(frames)
+    types = [f["type"] for f in frames]
+    assert types[0] == "turn.start" and frames[0]["payload"]["reason"] == "text"
+    assert types[-2:] == ["tts.end", "state"] and frames[-1]["payload"]["state"] == "idle"
+    assert len({f["turnId"] for f in frames}) == 1
+
+    chunks = [f["payload"] for f in frames if f["type"] == "tts.chunk"]
+    assert [c["seq"] for c in chunks] == [0, 1, 2]
+    assert [c["text"] for c in chunks] == ["Hi!", "It's really nice to hear your voice.", "What are we doing today?"]
+    assert all(c["phonemes"] and c["sampleRate"] == 24000 for c in chunks)
+    # captions/transcript never contain cue tags
+    tokens = "".join(f["payload"]["delta"] for f in frames if f["type"] == "llm.token")
+    assert "[" not in tokens and "<" not in tokens
+
+    emotions = [f["payload"] for f in frames if f["type"] == "avatar.emotion"]
+    gestures = [f["payload"] for f in frames if f["type"] == "avatar.gesture"]
+    assert {(e["name"], e["seq"]) for e in emotions} == {("joy", 0), ("teasing", 2)}
+    assert gestures and gestures[0]["tag"] == "wave" and gestures[0]["seq"] in (0, 1)
+    # cues for a chunk arrive before the chunk itself (the app schedules them on its clock)
+    first_chunk = types.index("tts.chunk")
+    assert types.index("avatar.emotion") < first_chunk
+    assert types.index("state") < first_chunk
+    marks = {f["payload"]["stage"] for f in frames if f["type"] == "latency.mark"}
+    assert {"llm_first_token", "tts_first_chunk"} <= marks
+
+
+def test_push_to_talk_turn(assert_valid):
+    client, _ = make_client()
+    rate = 16000
+    audio = (0.3 * np.sin(2 * np.pi * 180 * np.arange(rate) / rate)).astype(np.float32)
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        for seq, i in enumerate(range(0, rate, 320)):  # 20 ms frames, like the app
+            ws.send_json(env("audio.in.chunk", {"seq": seq, "sampleRate": rate, "encoding": "pcm_s16le",
+                                                "data": encode_pcm16(audio[i : i + 320]), "pushToTalk": True}))
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        frames = until_done(ws)
+    assert_valid(frames)
+    assert frames[0]["payload"]["reason"] == "push_to_talk"
+    stt = next(f for f in frames if f["type"] == "stt.final")
+    assert stt["payload"]["text"] == "(mock) 1.0 seconds of speech"
+    assert any(f["type"] == "tts.chunk" for f in frames)
+
+
+def test_too_short_utterance_is_ignored_and_open_mic_audio_too():
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": 16000, "encoding": "pcm_s16le",
+                                            "data": encode_pcm16(np.zeros(320, np.float32)), "pushToTalk": True}))
+        ws.send_json(env("audio.in.chunk", {"seq": 1, "sampleRate": 16000, "encoding": "pcm_s16le",
+                                            "data": encode_pcm16(np.zeros(16000, np.float32)), "pushToTalk": False}))
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        ws.send_json(env("memory.query", {"q": "x"}, id="ping"))
+        assert ws.receive_json()["replyTo"] == "ping"  # nothing was emitted before this reply
+    assert llm.calls == []
+
+
+def test_character_persona_and_history_reach_the_llm():
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        persona = "# Mao\n\n## Identity\nA cat girl."
+        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": persona,
+                                              "defaultLanguage": "hinglish"}))
+        ws.send_json(env("text.in", {"text": "echo: First reply."}))
+        until_done(ws)
+        ws.send_json(env("text.in", {"text": "Kya haal hai yaar?"}))
+        until_done(ws)
+    system, *rest = llm.calls[1]
+    assert "You are Mao" in system["content"] and "A cat girl." in system["content"]
+    assert "Hinglish" in system["content"]
+    assert rest[0] == {"role": "user", "content": "echo: First reply."}
+    assert rest[1] == {"role": "assistant", "content": "First reply."}
+    # per-turn language reminder goes to the model, not into history
+    assert rest[2]["content"].startswith("Kya haal hai yaar?") and "Hinglish" in rest[2]["content"]
+
+
+def test_barge_in_cancels_and_trims_history(assert_valid):
+    client, llm = make_client(tts=SlowTTS())
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "tell me something"}))
+        frames = []
+        while True:
+            f = ws.receive_json()
+            frames.append(f)
+            if f["type"] == "tts.chunk":
+                break
+        ws.send_json(env("barge_in", {"source": "ui", "playedUntilSeq": 0, "playedMsInSeq": 10_000}))
+        while frames[-1]["type"] != "tts.end":
+            frames.append(ws.receive_json())
+        assert frames[-1]["payload"]["reason"] == "barge_in"
+        assert sum(f["type"] == "tts.chunk" for f in frames) < 3
+        ws.send_json(env("text.in", {"text": "echo: ok"}))
+        until_done(ws)
+    assert_valid(frames)
+    history = llm.calls[1][1:-1]
+    assert history == [{"role": "user", "content": "tell me something"}, {"role": "assistant", "content": "Hi!"}]
+
+
+def test_new_text_interrupts_running_turn():
+    client, _ = make_client(tts=SlowTTS())
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "first"}))
+        first_id = ws.receive_json()["turnId"]
+        ws.send_json(env("text.in", {"text": "echo: second"}))
+        frames = []
+        while not (frames and frames[-1]["type"] == "state" and frames[-1]["payload"]["state"] == "idle"
+                   and frames[-1]["turnId"] != first_id):
+            frames.append(ws.receive_json())
+    old = [f for f in frames if f["turnId"] == first_id]
+    new = [f for f in frames if f["turnId"] != first_id]
+    # the old turn is closed before the new one starts, so the app never mixes them
+    assert old[-1]["type"] == "tts.end" and old[-1]["payload"]["reason"] == "barge_in"
+    assert frames.index(old[-1]) < frames.index(new[0])
+    assert [f["payload"]["text"] for f in new if f["type"] == "tts.chunk"] == ["second"]
+
+
+def test_llm_failure_reports_error_and_ends_turn(assert_valid):
+    from hikari_core.engines.llm import LLMError
+
+    class Broken(MockLLM):
+        async def stream(self, messages):
+            raise LLMError("can't reach Ollama")
+            yield ""  # pragma: no cover
+
+    client, _ = make_client(llm=Broken())
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "hi"}))
+        frames = until_done(ws)
+    assert_valid(frames)
+    err = next(f for f in frames if f["type"] == "error")
+    assert err["payload"]["code"] == "llm_failed" and err["payload"]["recoverable"] is True
+    assert frames[-2]["payload"] == {"reason": "error"}
+
+
+def test_replies_go_to_app_and_requester_only():
+    client, _ = make_client()
+    # `with client`: one event loop for all three sockets (they share the hub, like real clients do)
+    with client, client.websocket_connect("/ws") as app, client.websocket_connect("/ws") as console, \
+            client.websocket_connect("/ws") as other:
+        hello(app, "ui")
+        hello(console, "console")
+        hello(other, "console")
+        console.send_json(env("text.in", {"text": "hi"}))
+        assert any(f["type"] == "tts.chunk" for f in until_done(app))
+        assert any(f["type"] == "tts.chunk" for f in until_done(console))
+        other.send_json(env("memory.query", {}, id="m"))
+        assert other.receive_json()["type"] == "memory.results"  # got no turn frames
+
+
+def test_bad_messages_and_unimplemented_ops(assert_valid):
+    client, _ = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_text("not json")
+        e1 = ws.receive_json()
+        ws.send_json(env("tts.chunk", {"seq": -1}))
+        e2 = ws.receive_json()
+        ws.send_json(env("memory.delete", {"ids": ["a"]}, id="d1"))
+        e3 = ws.receive_json()
+        ws.send_json(env("voice_lab.event", {"op": "voices.list"}, id="v1"))
+        e4 = ws.receive_json()
+    assert e1["payload"]["code"] == e2["payload"]["code"] == "bad_message"
+    assert e3["payload"]["code"] == "memory.delete_failed" and e3["replyTo"] == "d1"
+    assert e4["payload"]["code"] == "voice_lab.not_implemented"
+    assert_valid([e1, e2, e3, e4])
+
+
+@pytest.mark.parametrize("persona", ["", "# Reze\n\n## Identity\nAn adult café worker."])
+def test_prompt_lists_every_protocol_cue(persona):
+    from hikari_core.prompt import system_prompt
+    from hikari_core.text.tags import EMOTIONS, GESTURES
+
+    p = system_prompt(persona, "Reze")
+    assert all(g in p for g in GESTURES) and all(e in p for e in EMOTIONS - {"neutral"})
+    assert "Reze" in p
+
+
+def test_real_persona_files_build_prompts():
+    from pathlib import Path
+
+    from hikari_core.prompt import system_prompt
+
+    packs = sorted((Path(__file__).resolve().parents[2] / "characters").glob("*/persona.md"))
+    assert packs, "no persona.md files found"
+    for f in packs:
+        assert f.read_text().strip() in system_prompt(f.read_text(), f.parent.name)

@@ -58,6 +58,38 @@ jobs:
       - name: Build desktop frontend
         run: pnpm -F desktop build
 
+  core:
+    name: Python core (tests with mock engines, lint, generated models)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Node runs the real protocol console against the core in the tests.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install uv
+        run: python3 -m pip install --user uv==0.13.6
+
+      - name: Install core dependencies (no speech models in CI)
+        run: uv sync --frozen
+
+      - name: Generated Pydantic models match the protocol schema
+        run: uv run python ../scripts/gen_protocol.py --check
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Tests (every emitted frame validated against the schema)
+        run: uv run pytest -q
+
   website:
     name: Website (lint, types, build)
     runs-on: ubuntu-latest

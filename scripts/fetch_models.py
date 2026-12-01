@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Download the core's default models (never committed; see docs/LICENSES.md).
+
+    uv --directory core run python ../scripts/fetch_models.py [--no-llm] [--llm-model qwen3.5:4b]
+
+- Whisper STT  mlx-community/whisper-large-v3-turbo-q4   (MIT, 0.46 GB)  → Hugging Face cache
+- Kokoro TTS   hexgrad/Kokoro-82M + the en/hi voices        (Apache-2.0, ~0.35 GB) → Hugging Face cache
+- LLM          `ollama pull qwen3.5:4b`                      (~4 GB) → Ollama's store
+
+Needs `uv sync --extra speech` first. Override the cache with HF_HOME.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+
+WHISPER = "mlx-community/whisper-large-v3-turbo-q4"
+KOKORO = "hexgrad/Kokoro-82M"
+KOKORO_FILES = ["config.json", "kokoro-v1_0.pth", "voices/af_heart.pt", "voices/hf_alpha.pt"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--no-llm", action="store_true", help="skip `ollama pull` (e.g. when using a cloud LLM)")
+    ap.add_argument("--llm-model", default="qwen3.5:4b")
+    ap.add_argument("--voices", nargs="*", default=[], help="extra Kokoro voices, e.g. af_bella hm_omega")
+    a = ap.parse_args()
+
+    try:
+        from huggingface_hub import hf_hub_download, snapshot_download
+    except ImportError:
+        print("huggingface_hub missing: run `uv sync --extra speech` in core/ first", file=sys.stderr)
+        return 1
+
+    print(f"→ {WHISPER}")
+    snapshot_download(WHISPER)
+    print(f"→ {KOKORO}")
+    for f in KOKORO_FILES + [f"voices/{v}.pt" for v in a.voices]:
+        hf_hub_download(KOKORO, f)
+
+    if not a.no_llm:
+        if not shutil.which("ollama"):
+            print("ollama not found: install it from https://ollama.com (or pass --no-llm and use a cloud provider)",
+                  file=sys.stderr)
+            return 1
+        print(f"→ ollama pull {a.llm_model}")
+        if subprocess.run(["ollama", "pull", a.llm_model]).returncode != 0:
+            print("ollama pull failed — is the Ollama app running?", file=sys.stderr)
+            return 1
+    print("models ready")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,61 @@
+import numpy as np
+import pytest
+
+from hikari_core.audio import decode_pcm, encode_pcm16, loudness_phonemes, resample
+from hikari_core.engines.kokoro_timing import phoneme_timings
+from hikari_core.pipeline import Spoken, heard_text
+
+
+def test_pcm16_roundtrip():
+    x = np.array([0.0, 0.5, -0.5, 1.0, -1.0], dtype=np.float32)
+    y = decode_pcm(encode_pcm16(x), "pcm_s16le")
+    assert np.allclose(x, y, atol=1e-4)
+
+
+def test_f32_decode():
+    import base64
+
+    x = np.array([0.25, -0.75], dtype="<f4")
+    assert np.allclose(decode_pcm(base64.b64encode(x.tobytes()).decode(), "pcm_f32le"), x)
+
+
+def test_resample_length():
+    assert len(resample(np.zeros(16000, dtype=np.float32), 16000, 24000)) == 24000
+
+
+def test_loudness_phonemes_cover_speech_and_silence():
+    rate = 24000
+    t = np.arange(rate) / rate
+    x = np.where(t < 0.5, 0.5 * np.sin(2 * np.pi * 200 * t), 0.0).astype(np.float32)
+    ph = loudness_phonemes(x, rate)
+    assert ph[0]["p"] != "sil" and ph[-1]["p"] == "sil"
+    assert ph[-1]["end"] == pytest.approx(1000, abs=40)
+
+
+class TestKokoroTiming:
+    def test_maps_misaki_symbols_stress_and_pauses(self):
+        ps = "hˈO ðɛɹ!"
+        dur = [4, 2, 0, 3, 1, 2, 3, 2, 6, 5]  # start + 8 symbols + end
+        out = phoneme_timings(ps, dur)
+        assert [p["p"] for p in out] == ["h", "oʊ", "ð", "ɛ", "ɹ", "sil"]
+        assert out[0]["start"] == 100.0  # leading start-token frames
+        assert out[1]["stress"] == 1.0
+        # a short word gap (1 frame) extends the previous sound instead of a silence
+        assert out[1]["end"] == out[2]["start"]
+        assert out[-1] == {"p": "sil", "start": 425.0, "end": 575.0}
+
+    def test_length_modifier_joins_previous(self):
+        out = phoneme_timings("aːm", [0, 4, 2, 3, 0])
+        assert out == [{"p": "aː", "start": 0.0, "end": 150.0}, {"p": "m", "start": 150.0, "end": 225.0}]
+
+    def test_offset_and_mismatch(self):
+        assert phoneme_timings("a", [0, 2, 0], offset_ms=1000)[0]["start"] == 1000.0
+        with pytest.raises(ValueError):
+            phoneme_timings("ab", [1, 2, 3])
+
+
+def test_heard_text_trims_to_what_played():
+    spoken = [Spoken(0, "Hello there!", 1000), Spoken(1, "one two three four", 2000)]
+    assert heard_text(spoken, 1, 1000) == "Hello there! one two…"
+    assert heard_text(spoken, 0, 0) == ""
+    assert heard_text(spoken, None, None) == "Hello there! one two three four"

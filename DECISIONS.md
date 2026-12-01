@@ -2,6 +2,70 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-01 — Core M0 (B): first real turn, model picks, no schema change
+
+- **Stack as planned:** Python 3.12 + uv + FastAPI/uvicorn in `core/`. Pydantic models are generated from
+  `protocol.schema.json` by `scripts/gen_protocol.py` (datamodel-code-generator). A test fails if the models are
+  out of date. `uv run hikari-core` serves `ws://127.0.0.1:8765/ws` and replaces the fake core.
+  `--engines mock` is the PLAN's "mock server": the same pipeline with fake models, used by tests and CI.
+- **Model picks for M0.** These are the licensed, reproducible versions of the research picks. The user asked for
+  "whatever is best", given that custom voices are trained on Kaggle GPUs.
+  - **STT: mlx-whisper + `whisper-large-v3-turbo-q4`.** This is the research fallback. Hima-ASR becomes the primary
+    STT in M1.
+    - The `-4bit` repo named in research 03 ships `model.safetensors`, which mlx-whisper 0.4 can't load.
+      `-q4` (`weights.npz`, 0.46 GB) is the same model.
+  - **LLM: Ollama `qwen3.5:4b`** (the Lite pick) through our own httpx adapter.
+    - It uses native `/api/chat` with `think: false`.
+    - The same module has an OpenAI-compatible adapter for Groq, Cerebras, OpenRouter, OpenAI and local servers.
+      Keys come from `HIKARI_KEY_<PROVIDER>`, as proposed in the M4 entry.
+  - **TTS: Kokoro-82M** (Apache-2.0; English via misaki, Hindi via espeak-ng).
+    - **Not Hima TTS,** which still has no licence.
+    - Kokoro predicts a duration for every phoneme. The core turns these into exact `phonemes` timings
+      (`phonemeSource: "tts"`), and maps misaki's single-letter diphthongs to the IPA that `phonemeMap.ts` reads.
+      Lip sync therefore needs no aligner for this engine.
+    - macOS `say` is the zero-download fallback; with it, the lips follow loudness.
+  - **Custom voices:** TTS is an engine interface (`core/hikari_core/engines/`). Checkpoints trained off-device, such
+    as Kaggle fine-tunes or Hima adapters, will load by path as another engine, with a manifest in `voices/` (M6).
+    Engines without timings will use the M1 aligner.
+- **Gestures and expressions come from cue tags written by the LLM.**
+  - Syntax: `[emotion]`, `[emotion:0.7]` or `<gesture>`. The prompt lists only protocol enums.
+  - A streaming parser removes the tags from the spoken text and from `llm.token`. It also removes `<think>` blocks
+    and `*stage directions*`, and maps common synonyms ("smile" → joy, "blush" → shy).
+  - Each cue is sent as `avatar.emotion {seq}` or `avatar.gesture {seq, atMs}`, placed by its character offset inside
+    the sentence, before that sentence's `tts.chunk`.
+  - This is the simple M0 version of B's M3 emotion engine.
+- **Turn behaviour (A, please review):**
+  - Each finished sentence goes to TTS while the LLM keeps streaming. The first chunk may also end at a comma, so it
+    starts sooner.
+  - A new turn, a push-to-talk press during a reply, or `barge_in` cancels the running turn. The core first sends
+    `tts.end {reason: "barge_in"}` for the old turnId, so the app never mixes turns.
+  - History keeps only what was heard, worked out from `playedUntilSeq`/`playedMsInSeq`.
+  - The core sends `state` `thinking` → `speaking` → `idle`.
+  - Replies go to every `ui` client and to the client that started the turn.
+  - A small per-request reminder ("reply in Hindi, in Devanagari") keeps the 4B model in the user's language. It is
+    not stored in the history.
+- **Not yet:**
+  - Always-listening audio is ignored until Silero VAD (M1).
+  - `memory.query` returns an empty `memory.results`, and upsert/delete return `error memory.*_failed` (M5).
+  - Voice Lab returns `error voice_lab.not_implemented` (M6).
+  - `settings.update` still needs the protocol change proposed on 2026-11-26.
+- **Measured** (M2 16 GB, warm models):
+  - Whisper takes 2.3–2.8 s for a 2 s utterance, because it always encodes a 30 s window. fp16 turbo saves about
+    0.5 s.
+  - Ollama's first token takes 0.6–2.2 s, and a Kokoro sentence 0.3–1.5 s on CPU while the LLM runs. MPS is faster
+    in isolation, but competes with Ollama for the GPU.
+  - **First audio arrives after ≈ 4–6 s for voice and 3.5–4.5 s for text,** far above the 1.2 s target. This is the
+    focus of M1 (Hima-ASR or streaming STT, smart-turn, `bench_pipeline.py`, cloud LLM for Standard).
+- **Verified:**
+  - 43 pytest tests. These include every emitted frame checked against the schema with jsonschema, and the real
+    protocol console (`--say` and `--wav`) against the mock core.
+  - The console against the real engines: English, Hinglish and Hindi text turns, and a voice turn from a `say`
+    WAV. Whisper heard "Hi Hikari! How are you today?" correctly.
+  - The app: `pnpm dev` connected (`hello`, `character.select` for Hiyori). The bundled Hikari.app then showed a
+    core reply with captions sentence by sentence, mouth movement and an emotion change.
+  - **Not verified:** a real ⌥Space push-to-talk turn spoken into the mic (needs a person), and how the audio
+    sounds.
+
 ## 2026-11-29 — App icon redrawn for macOS 26 (A)
 
 - **Why:** System Settings (Privacy & Security lists), Finder and the Dock on macOS 26 showed Hikari's icon shrunk onto a grey rounded plate. Tahoe does that to any legacy `.icns` that isn't an opaque squircle on Apple's grid; the glass tile was ~99 % opaque (alpha 253) and its corners were rounder than the system shape.

@@ -1,0 +1,85 @@
+"""Core configuration: CLI flags override environment variables override defaults."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from dataclasses import dataclass, field
+
+DEFAULT_PORT = 8765
+
+# LLM providers the OpenAI-compatible adapter knows by name (base URL + default model).
+# Keys come from HIKARI_KEY_<PROVIDER> (DECISIONS 2026-11-26: the sidecar supervisor will pass Keychain keys this way).
+PROVIDERS: dict[str, dict[str, str]] = {
+    "ollama": {"base_url": "http://127.0.0.1:11434", "model": "qwen3.5:4b", "api": "ollama"},
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "api": "openai"},
+    "cerebras": {"base_url": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b", "api": "openai"},
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "meta-llama/llama-3.3-70b-instruct:free",
+                   "api": "openai"},
+    "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "api": "openai"},
+}
+
+
+@dataclass
+class Config:
+    port: int = DEFAULT_PORT
+    engines: str = "auto"  # auto | mock | say  (see README)
+    # STT
+    stt_model: str = "mlx-community/whisper-large-v3-turbo-q4"
+    # LLM
+    llm_provider: str = "ollama"
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = field(default=None, repr=False)
+    llm_temperature: float = 0.8
+    llm_max_tokens: int = 300
+    history_turns: int = 12
+    # TTS
+    tts_voice_en: str = "af_heart"
+    tts_voice_hi: str = "hf_alpha"
+    tts_speed: float = 1.0
+    tts_device: str = "cpu"  # cpu | mps (Kokoro)
+    say_voice_en: str = "Samantha"
+    say_voice_hi: str = "Lekha"
+    log_level: str = "INFO"
+
+    @property
+    def llm(self) -> dict[str, str | None]:
+        preset = PROVIDERS.get(self.llm_provider, {"api": "openai", "base_url": "", "model": ""})
+        return {
+            "api": preset["api"],
+            "base_url": self.llm_base_url or preset["base_url"],
+            "model": self.llm_model or preset["model"],
+            "key": self.llm_api_key or os.environ.get(f"HIKARI_KEY_{self.llm_provider.upper()}"),
+        }
+
+
+def from_env_and_args(argv: list[str] | None = None) -> Config:
+    env = os.environ
+    p = argparse.ArgumentParser(prog="hikari-core", description="Hikari core: ws://127.0.0.1:<port>/ws")
+    p.add_argument("--port", type=int, default=int(env.get("HIKARI_PORT", DEFAULT_PORT)))
+    p.add_argument("--engines", choices=["auto", "mock", "say"], default=env.get("HIKARI_ENGINES", "auto"),
+                   help="auto: Whisper + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
+                        "mock: no models at all (tests/CI)")
+    p.add_argument("--stt-model", default=env.get("HIKARI_STT_MODEL", Config.stt_model))
+    p.add_argument("--llm-provider", default=env.get("HIKARI_LLM_PROVIDER", Config.llm_provider),
+                   help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url")
+    p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
+    p.add_argument("--llm-base-url", default=env.get("HIKARI_LLM_BASE_URL"))
+    p.add_argument("--voice-en", default=env.get("HIKARI_VOICE_EN", Config.tts_voice_en))
+    p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
+    p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
+    p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
+    a = p.parse_args(argv)
+    return Config(
+        port=a.port,
+        engines=a.engines,
+        stt_model=a.stt_model,
+        llm_provider=a.llm_provider,
+        llm_model=a.llm_model,
+        llm_base_url=a.llm_base_url,
+        tts_voice_en=a.voice_en,
+        tts_voice_hi=a.voice_hi,
+        tts_device=a.tts_device,
+        log_level=a.log_level.upper(),
+    )

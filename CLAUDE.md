@@ -7,9 +7,11 @@ Native macOS anime AI companion. Two-person build: **A = Body & Desktop** (`apps
 ```bash
 pnpm install                       # repo root (pnpm workspace)
 pnpm -F desktop fetch:assets       # Live2D sample models; add --sdk <CubismSdkForWeb zip> for Cubism Core
+cd core && uv sync --extra speech  # Python core (uv installs Python 3.12); then:
+uv run python ../scripts/fetch_models.py   # Whisper + Kokoro weights, `ollama pull qwen3.5:4b` (needs Ollama)
 ```
 
-Rust via rustup (`source ~/.cargo/env`). Cubism Core must come from the official SDK zip the user downloads (licence acceptance) — never commit it or any model weights.
+Rust via rustup (`source ~/.cargo/env`). Python via [uv](https://docs.astral.sh/uv/). Cubism Core must come from the official SDK zip the user downloads (licence acceptance) — never commit it or any model weights (Whisper/Kokoro/Ollama weights live in the HF cache and Ollama's store).
 
 ## Commands
 
@@ -24,12 +26,14 @@ Rust via rustup (`source ~/.cargo/env`). Cubism Core must come from the official
 | Audit Live2D packs against Cubism standards (needs Cubism Core) | `pnpm -F desktop audit:models [-v] [id…]` (exit 1 on errors; also runs in `test`) |
 | Fix known rig defects, non-destructive (originals → `characters/<id>/source/original-model/`) | `pnpm -F desktop fix:models [--dry] [id…]`, then `node apps/desktop/scripts/sync-packs.mjs` |
 | Build an Iki character from a reference picture | see `docs/IKI.md` (scripts in `apps/desktop/dev/iki-pipeline/`, needs `IKI_REPO`) |
-| Fake core for the app (until B's core exists) | `pnpm -F desktop fake-core` (echoes your voice; `console --say` makes Hikari speak via macOS `say`) |
+| Run the core (B): STT → LLM → TTS on `ws://127.0.0.1:8765/ws` | `pnpm core` (= `cd core && uv run hikari-core`); `--engines say` (no Kokoro) · `--engines mock` (no models) · `--llm-provider groq` — see `core/README.md` |
+| Core tests / lint / generated models (B) | `cd core && uv run pytest` · `uv run ruff check .` · `uv run python ../scripts/gen_protocol.py [--check]` (Pydantic from the schema) |
+| Fake core for the app (dev stand-in, no models) | `pnpm -F desktop fake-core` (echoes your voice; `console --say` makes Hikari speak via macOS `say`) |
 | Talk to the core without the app (B) | `pnpm -F desktop console [--say "…" \| --wav f.wav]` — see `apps/desktop/dev/protocol-console/README.md` |
 
 ## Conventions
 
-- Protocol changes: edit `packages/protocol/schema/protocol.schema.json`, bump `x-protocolVersion` + `Envelope.v` const, regenerate, PR touching both sides.
+- Protocol changes: edit `packages/protocol/schema/protocol.schema.json`, bump `x-protocolVersion` + `Envelope.v` const, regenerate both sides (`pnpm gen:protocol` and `scripts/gen_protocol.py`), PR touching both sides.
 - Dev without core: double-click Hikari or release ⌥Space with no core running → in-browser mock turn (`src/dev/mockReplay.ts`).
 - Core WebSocket: `ws://127.0.0.1:8765/ws`. UI sends `turn.end {reason: "push_to_talk"}` on ⌥Space release.
 - Dev mic mode override: `VITE_MIC_MODE=open pnpm dev` (always-listening).
