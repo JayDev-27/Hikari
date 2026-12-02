@@ -2,6 +2,26 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-03 — Honest latency benchmark, history trimmed to the context (B)
+
+- **The benchmark no longer replays identical prompts** (Codex review of #67). Its unmeasured warm-up pass used to
+  send the exact prompts the timed runs then reused, so the timed runs hit Ollama's prompt cache in a way a real
+  conversation never does. Every call now gets one new latest exchange: only the long shared prefix (system prompt
+  and older history) can be cached, as in real use.
+- **Honest results** (M2 16 GB, median of 3 runs, persona plus 12 exchanges, ~1,500 tokens):
+  - **1.5–2.3 s until the user hears her (Bluetooth), and 7.3 s for Hindi, whose median landed on cache misses.
+    No case meets 1.2 s.**
+  - When Ollama reuses the cached prefix, prompt processing takes 0.28–0.48 s. In about a third of calls it processes
+    the whole prompt again, which takes ~5.8 s.
+  - The figures in the entry below (0.98–1.36 s heard) are optimistic: they came from replayed prompts.
+- **The context is configurable, and history is trimmed to fit** (Codex review of #67).
+  - `--llm-num-ctx` / `HIKARI_LLM_NUM_CTX` sets the context, default 8192.
+  - Before each request, the turn drops the oldest history in whole user/assistant pairs until the estimated prompt
+    fits `num_ctx − max_tokens`. The system prompt and the current message are always kept.
+  - The token estimate needs no tokenizer and runs high (~3.5 Latin characters per token, ~1.2 characters per token
+    for Devanagari and other scripts).
+  - Without this, Ollama would truncate an oversized prompt itself, keeping its start and end, without any error.
+
 ## 2026-12-03 — Always-listening turns in the core; Ollama prompt-cache misses found (B)
 
 - **Always-listening (`pushToTalk: false`) now produces turns.** It follows research 03 §2: Silero VAD, then Smart
@@ -46,7 +66,7 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
     - memory pressure on a 16 GB Mac.
   - This needs its own investigation: a smaller prompt or history, another local model, or an Ollama setting.
 
-## 2026-12-02 — M1 latency: ~1.0–1.4 s in core, Hima-ASR is the default STT (B)
+## 2026-12-02 — M1 latency: ~1.0–1.4 s in core (optimistic, see 2026-12-03), Hima-ASR is the default STT (B)
 
 - **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
   `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **in core**, which is

@@ -335,6 +335,41 @@ def test_bad_messages_and_unimplemented_ops(assert_valid):
     assert_valid([e1, e2, e3, e4])
 
 
+def test_fit_history_drops_oldest_pairs_and_keeps_system_and_message():
+    from hikari_core.prompt import estimate_tokens, fit_history
+
+    history = []
+    for i in range(12):
+        history += [{"role": "user", "content": f"question {i} " + "word " * 200},
+                    {"role": "assistant", "content": f"answer {i} " + "word " * 200}]
+    system, user = "system " * 100, "the new message"
+    kept = fit_history(system, history, user, budget=2000)
+    assert kept and len(kept) % 2 == 0 and kept[0]["role"] == "user"
+    assert kept == history[-len(kept):]  # the newest context is what stays
+    assert kept[-1]["content"].startswith("answer 11")
+    assert fit_history(system, history, user, budget=10**6) == history
+    assert fit_history(system, history, "x " * 50_000, budget=2000) == []  # a huge message: no history at all
+    assert estimate_tokens("नमस्ते") >= 5  # Devanagari is counted generously
+
+
+def test_long_conversation_is_trimmed_before_it_reaches_the_llm():
+    from hikari_core.config import Config
+    from hikari_core.engines import Engines
+    from hikari_core.server import create_app
+
+    llm = RecordingLLM()
+    app = create_app(Config(engines="mock", llm_num_ctx=1500, llm_max_tokens=300),
+                     engines=Engines(stt=MockSTT(), llm=llm, tts=MockTTS()), warmup=False)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        hello(ws)
+        for i in range(8):
+            ws.send_json(env("text.in", {"text": f"echo: reply {i}. " + "more words here " * 40}))
+            until_done(ws)
+    last = llm.calls[-1]
+    assert last[0]["role"] == "system" and last[-1]["content"].startswith("echo: reply 7")
+    assert len(last) < 2 + 2 * 7  # some of the 7 earlier exchanges were dropped to fit 1,200 prompt tokens
+
+
 def test_stt_language_drives_the_reply_hint():
     """A Hima-style transcript tagged hinglish (Devanagari + English words) gets the Devanagari-Hinglish hint, even
     though Devanagari outnumbers Latin letters (a script count alone would say Hindi)."""

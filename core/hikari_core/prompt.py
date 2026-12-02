@@ -7,6 +7,30 @@ from __future__ import annotations
 
 from .text.tags import EMOTIONS, GESTURES
 
+PER_MESSAGE_TOKENS = 8  # chat-template overhead per message, generously
+RESERVE_TOKENS = 64  # the per-turn language hint and the assistant header
+
+
+def estimate_tokens(text: str) -> int:
+    """A deliberately high token estimate (no tokenizer needed): ~3.5 Latin chars per token, while Devanagari and
+    other scripts often take a token per one or two characters."""
+    ascii_chars = sum(1 for c in text if ord(c) < 128)
+    return int(ascii_chars / 3.5 + (len(text) - ascii_chars) / 1.2) + 1
+
+
+def fit_history(system: str, history: list[dict[str, str]], user: str, budget: int) -> list[dict[str, str]]:
+    """Drop the oldest exchanges until system + history + the new user message fit in `budget` tokens.
+
+    The system prompt and the current message are always kept; what goes is the oldest context, in whole
+    user/assistant pairs. (Ollama would otherwise truncate the middle of an oversized prompt without telling us.)
+    """
+    fixed = estimate_tokens(system) + estimate_tokens(user) + 2 * PER_MESSAGE_TOKENS + RESERVE_TOKENS
+    costs = [estimate_tokens(m["content"]) + PER_MESSAGE_TOKENS for m in history]
+    start = 0
+    while start < len(history) and fixed + sum(costs[start:]) > budget:
+        start += 2 if start + 1 < len(history) and history[start]["role"] == "user" else 1
+    return history[start:]
+
 DEFAULT_PERSONA = """# Hikari
 
 ## Identity

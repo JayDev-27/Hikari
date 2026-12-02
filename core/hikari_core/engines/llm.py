@@ -20,13 +20,13 @@ class LLMError(RuntimeError):
 
 
 class OllamaLLM:
-    def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int) -> None:
+    def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int, num_ctx: int = 8192) -> None:
         self.name = "ollama"
         self.base_url = base_url.rstrip("/")
         self.model = model
-        # 8k context covers the system prompt + 12 turns of history; Ollama's default for some models is 64k+,
-        # which costs memory on an 8–16 GB Mac for nothing.
-        self.options = {"temperature": temperature, "num_predict": max_tokens, "num_ctx": 8192}
+        # Ollama's default context for some models is 64k+, which costs memory on an 8–16 GB Mac for nothing. The
+        # hub trims history to fit num_ctx (prompt.fit_history), so Ollama never has to truncate the prompt silently.
+        self.options = {"temperature": temperature, "num_predict": max_tokens, "num_ctx": num_ctx}
 
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
         body = {"model": self.model, "messages": messages, "stream": True, "think": False, "options": self.options,
@@ -124,7 +124,7 @@ def make_llm(cfg) -> OllamaLLM | OpenAICompatLLM:
     if not s["base_url"] or not s["model"]:
         raise SystemExit(f"LLM provider {cfg.llm_provider!r} needs --llm-base-url and --llm-model")
     if s["api"] == "ollama":
-        return OllamaLLM(s["base_url"], s["model"], cfg.llm_temperature, cfg.llm_max_tokens)
+        return OllamaLLM(s["base_url"], s["model"], cfg.llm_temperature, cfg.llm_max_tokens, cfg.llm_num_ctx)
     if cfg.llm_provider != "openai-compatible" and not s["key"] and "127.0.0.1" not in s["base_url"] \
             and "localhost" not in s["base_url"]:
         log.warning("no API key for %s (set HIKARI_KEY_%s)", cfg.llm_provider, cfg.llm_provider.upper())
