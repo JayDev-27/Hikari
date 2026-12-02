@@ -33,6 +33,7 @@ log = logging.getLogger("hikari.core")
 
 MAX_UTTERANCE_S = 60  # push-to-talk audio kept per utterance
 MIN_UTTERANCE_S = 0.1
+OPEN_MIC_GAP_S = 0.5  # the app streams open-mic audio every 20 ms; a longer gap means it stopped (mute, mode switch)
 PLAYBACK_LEAD_S = 0.03  # the app's scheduling lead for the first chunk of a run (apps/desktop/src/audio/playback.ts)
 
 
@@ -59,6 +60,9 @@ class Client:
     # The current open-mic utterance started while her audio was playing (likely her own voice coming back
     # through the mic). It only becomes a turn if the app confirmed an interruption with barge_in.
     utterance_during_playback: bool = False
+    last_open_mic_at: float = 0.0  # monotonic time of the last open-mic chunk (the app streams 50 per second)
+    listening_sent: bool = False  # we told the app "listening" for an utterance that hasn't ended yet
+    mic_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # detector feed (in a thread) vs reset
     carry_audio: np.ndarray | None = None  # a turn cut off too early (the user kept talking): joined to the next
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -206,6 +210,8 @@ class Hub:
         if not p.pushToTalk:
             await self.on_open_mic(client, decode_pcm(p.data, p.encoding), p.sampleRate)
             return
+        if client.detector is not None and client.detector.in_speech:
+            await self.stop_open_mic(client, "switched to push-to-talk")
         if not client.audio and self.turn_task and not self.turn_task.done():
             # Pressing push-to-talk while she's thinking or talking interrupts her.
             await self.cancel_turn(None, None, why="push_to_talk")
@@ -220,10 +226,13 @@ class Hub:
         """Always-listening: the core decides where turns start and end (VAD + Smart Turn)."""
         if client.detector is None:
             client.detector = self.make_detector()
+        client.last_open_mic_at = time.monotonic()
         if rate != STT_RATE:
             samples = resample(samples, rate, STT_RATE)
         # Smart Turn takes ~50 ms on CPU: keep it off the event loop so replies keep streaming meanwhile.
-        for ev in await asyncio.to_thread(client.detector.feed, samples):
+        async with client.mic_lock:
+            events = await asyncio.to_thread(client.detector.feed, samples)
+        for ev in events:
             if ev.kind == "speech_start":
                 client.utterance_during_playback = self.playing()
                 if client.utterance_during_playback:
@@ -235,9 +244,11 @@ class Hub:
                         client.carry_audio = self.turn_vad_audio
                     await self.cancel_turn(None, None, why="user kept talking", remember=False)
                 await self.broadcast("state", {"state": "listening"}, client, None)
+                client.listening_sent = True
             elif ev.kind == "turn_end":
                 started_during_playback = client.utterance_during_playback
                 client.utterance_during_playback = False
+                client.listening_sent = False
                 if started_during_playback and self.last_barge_in < time.monotonic() - len(ev.audio) / STT_RATE:
                     log.info("ignored %.1f s of speech heard while she was talking (no barge_in: likely echo)",
                              len(ev.audio) / STT_RATE)
@@ -252,6 +263,33 @@ class Hub:
                 # Joinable if the user turns out not to be done: only a pause ended this turn. A turn cut by the
                 # length cap is not joined (the user simply kept talking for over a minute).
                 self.turn_vad_audio = audio if ev.reason != "max_length" else None
+
+    async def stop_open_mic(self, client: Client, why: str) -> None:
+        """Open-mic streaming stopped mid-utterance (mute, switch to push-to-talk, mic closed): drop the partial
+        utterance so it can't be transcribed later, and leave "listening". The app sends no message for this, so the
+        core notices a gap in the stream (open_mic_watchdog) or push-to-talk audio arriving."""
+        if client.detector is None:
+            return
+        async with client.mic_lock:
+            had_speech = client.detector.in_speech
+            client.detector.reset()
+        client.carry_audio = None
+        client.utterance_during_playback = False
+        if had_speech:
+            log.info("open-mic utterance dropped (%s)", why)
+        if client.listening_sent:
+            client.listening_sent = False
+            if not (self.turn_task and not self.turn_task.done()):
+                await self.broadcast("state", {"state": "idle"}, client, None)
+
+    async def open_mic_watchdog(self) -> None:
+        while True:
+            await asyncio.sleep(OPEN_MIC_GAP_S / 2)
+            now = time.monotonic()
+            for client in list(self.clients.values()):
+                if (client.detector is not None and client.detector.in_speech
+                        and now - client.last_open_mic_at > OPEN_MIC_GAP_S):
+                    await self.stop_open_mic(client, "open-mic stream stopped")
 
     async def end_utterance(self, client: Client) -> None:
         chunks, client.audio = client.audio, []
@@ -383,8 +421,9 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
     async def lifespan(app: FastAPI):
         log.info("engines: %s", engines.describe())
         task = asyncio.create_task(hub.warmup()) if warmup else None
+        watchdog = asyncio.create_task(hub.open_mic_watchdog())
         yield
-        for t in (task, hub._prime_task):
+        for t in (task, hub._prime_task, watchdog):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")

@@ -172,6 +172,41 @@ def test_cough_while_she_is_thinking_does_not_cancel_her_reply():
     assert len(llm.calls) == 1
 
 
+def test_muting_mid_utterance_drops_it_and_leaves_listening():
+    """The app stops streaming (mute / switch to push-to-talk) after speech started, without telling the core."""
+    client, llm = make_client()
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        stream(ws, tone(0.8))  # speech starts…
+        assert ws.receive_json()["payload"]["state"] == "listening"
+        _time.sleep(0.9)  # …and the stream just stops (no silence, no turn_end)
+        idle = ws.receive_json()
+        assert idle["type"] == "state" and idle["payload"]["state"] == "idle"
+        # Open mic again later: the old partial utterance must not come back.
+        stream(ws, np.concatenate([tone(0.5), silence(1.0)]), 100)
+        frames = until_done(ws)
+    stt = next(f["payload"]["text"] for f in frames if f["type"] == "stt.final")
+    assert float(stt.split()[1]) < 2.0  # only the new ~0.5 s utterance (+ pre-roll + silence), not 0.8 s + it
+    assert len(llm.calls) == 1
+
+
+def test_push_to_talk_audio_resets_a_pending_open_mic_utterance():
+    client, llm = make_client()
+    hub = client.app.state.hub
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        stream(ws, tone(0.8))
+        assert ws.receive_json()["payload"]["state"] == "listening"
+        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": RATE, "encoding": "pcm_s16le",
+                                            "data": encode_pcm16(tone(0.5)), "pushToTalk": True}))
+        assert ws.receive_json()["payload"]["state"] == "idle"
+        assert not any(c.detector and c.detector.in_speech for c in hub.clients.values())  # nothing pending
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        frames = until_done(ws)
+    assert frames[0]["payload"]["reason"] == "push_to_talk"
+    assert len(llm.calls) == 1  # one push-to-talk turn; the open-mic fragment never became one
+
+
 def test_text_turn_after_a_voice_turn_never_joins_old_audio():
     """Earlier voice turns must not be glued to new speech that interrupts a text turn."""
     from tests.test_server import SlowTTS
