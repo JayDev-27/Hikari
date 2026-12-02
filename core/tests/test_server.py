@@ -352,6 +352,24 @@ def test_fit_history_drops_oldest_pairs_and_keeps_system_and_message():
     assert estimate_tokens("नमस्ते") >= 5  # Devanagari is counted generously
 
 
+@pytest.mark.parametrize("budget", range(200, 1200, 40))
+def test_fit_history_never_splits_a_pair_after_an_unanswered_message(budget):
+    """`[user_failed, user, assistant, …]`: whatever gets trimmed, every kept assistant reply keeps its question."""
+    from hikari_core.prompt import fit_history
+
+    words = "word " * 60
+    history = [{"role": "user", "content": "failed turn " + words},  # no reply was stored
+               {"role": "user", "content": "q1 " + words}, {"role": "assistant", "content": "a1 " + words},
+               {"role": "user", "content": "q2 " + words}, {"role": "assistant", "content": "a2 " + words},
+               {"role": "user", "content": "interrupted " + words},  # cut off before a reply
+               {"role": "user", "content": "q3 " + words}, {"role": "assistant", "content": "a3 " + words}]
+    kept = fit_history("system", history, "now", budget)
+    assert kept == history[len(history) - len(kept):]  # a suffix: only the oldest messages go
+    for i, m in enumerate(kept):
+        if m["role"] == "assistant":
+            assert i > 0 and kept[i - 1]["role"] == "user" and kept[i - 1]["content"][1:2] == m["content"][1:2]
+
+
 def test_long_conversation_is_trimmed_before_it_reaches_the_llm():
     from hikari_core.config import Config
     from hikari_core.engines import Engines

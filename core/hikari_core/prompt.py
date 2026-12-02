@@ -28,8 +28,20 @@ def fit_history(system: str, history: list[dict[str, str]], user: str, budget: i
     costs = [estimate_tokens(m["content"]) + PER_MESSAGE_TOKENS for m in history]
     start = 0
     while start < len(history) and fixed + sum(costs[start:]) > budget:
-        start += 2 if start + 1 < len(history) and history[start]["role"] == "user" else 1
+        start += _unit_length(history, start)
     return history[start:]
+
+
+def _unit_length(history: list[dict[str, str]], i: int) -> int:
+    """How many messages the oldest unit at `i` spans: 2 for a verified user→assistant pair, otherwise 1.
+
+    A failed or interrupted turn can leave a user message with no reply (`[user_failed, user, assistant]`).
+    Dropping two messages just because the first is a user would split the next pair and leave a reply without its
+    question, so a pair counts only when the next message really is the assistant's answer.
+    """
+    if (history[i]["role"] == "user" and i + 1 < len(history) and history[i + 1]["role"] == "assistant"):
+        return 2
+    return 1
 
 DEFAULT_PERSONA = """# Hikari
 
