@@ -59,9 +59,22 @@ class TestDetector:
         assert [e.kind for e in ev] == ["speech_start", "turn_end"]
         assert len(ev[1].audio) / RATE > 1.8
 
-    def test_short_blip_is_dropped(self):
+    def test_short_blip_produces_no_events_at_all(self):
         d = TurnDetector(vad=EnergyVAD())
-        assert [e.kind for e in run(d, np.concatenate([tone(0.15), silence(1.0)]))] == ["speech_start"]
+        assert run(d, np.concatenate([tone(0.15), silence(1.0)])) == []  # no speech_start, no turn_end
+
+    def test_speech_start_waits_for_the_minimum_duration(self):
+        d = TurnDetector(vad=EnergyVAD())
+        events, fed = [], 0
+        audio = np.concatenate([silence(0.2), tone(1.0)])
+        for i in range(0, len(audio), 320):
+            got = d.feed(audio[i : i + 320])
+            fed = i + 320
+            if got:
+                events += got
+                break
+        assert [e.kind for e in events] == ["speech_start"]
+        assert fed / RATE - 0.2 >= 0.25  # announced only after ≥ 250 ms of sound
 
     def test_noise_under_threshold_never_starts(self):
         d = TurnDetector(vad=EnergyVAD())
@@ -142,6 +155,21 @@ def test_playback_timeline_counts_lead_and_output_latency():
     assert hub.playback_until == pytest.approx(t0 + 1.19, abs=0.02)
     _time.sleep(0.2)
     assert hub.playing()
+
+
+def test_cough_while_she_is_thinking_does_not_cancel_her_reply():
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "tell me something"}))
+        assert ws.receive_json()["type"] == "turn.start"
+        stream(ws, np.concatenate([tone(0.15), silence(0.8)]))  # a cough
+        frames = until_done(ws)
+    assert not any(f["type"] == "state" and f["payload"]["state"] == "listening" for f in frames)
+    assert frames[-2]["payload"] == {"reason": "complete"}  # her reply finished; nothing interrupted it
+    assert len(llm.calls) == 1
 
 
 def test_text_turn_after_a_voice_turn_never_joins_old_audio():

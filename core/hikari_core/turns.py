@@ -131,10 +131,11 @@ class TurnDetector:
     _run_ms: float = 0.0  # consecutive speech before an utterance starts
     _silence_ms: float = 0.0
     _checked: bool = False
+    _announced: bool = False  # speech_start has been reported for the current utterance
 
     def reset(self) -> None:
         self._pre, self._utt = [], []
-        self._in_speech, self._checked = False, False
+        self._in_speech, self._checked, self._announced = False, False, False
         self._speech_ms = self._run_ms = self._silence_ms = 0.0
         reset = getattr(self.vad, "reset", None)
         if reset:
@@ -164,13 +165,17 @@ class TurnDetector:
             if self._run_ms >= self.start_ms:
                 self._in_speech, self._utt, self._pre = True, list(self._pre), []
                 self._speech_ms, self._silence_ms, self._checked = self._run_ms, 0.0, False
-                return TurnEvent("speech_start")
+                return self._announce()
             return None
 
         self._utt.append(frame)
         if speech:
             self._speech_ms += FRAME_MS
             self._silence_ms, self._checked = 0.0, False
+            if not self._announced:
+                ev = self._announce()
+                if ev:
+                    return ev
         else:
             self._silence_ms += FRAME_MS
         if len(self._utt) * FRAME_MS >= self.max_s * 1000:
@@ -189,10 +194,19 @@ class TurnDetector:
                 return self._end("complete")
         return None
 
+    def _announce(self) -> TurnEvent | None:
+        """speech_start goes out only once the sound has lasted min_speech_ms. A shorter blip (a cough, a click) must
+        not cancel her reply or show her listening, because it is dropped and never ends in a turn_end."""
+        if self._speech_ms >= self.min_speech_ms:
+            self._announced = True
+            return TurnEvent("speech_start")
+        return None
+
     def _end(self, reason: str) -> TurnEvent | None:
         audio, speech_ms, silence_ms = np.concatenate(self._utt), self._speech_ms, self._silence_ms
+        announced = self._announced
         self.reset()
-        if speech_ms < self.min_speech_ms:
+        if not announced or speech_ms < self.min_speech_ms:
             log.debug("dropped %.0f ms blip", speech_ms)
             return None
         return TurnEvent("turn_end", audio=audio, reason=reason, silence_ms=silence_ms)
