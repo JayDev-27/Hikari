@@ -149,12 +149,48 @@ def test_playback_timeline_counts_lead_and_output_latency():
     t0 = _time.monotonic()
     hub._queue_playback(0.5)
     assert not hub.playing()  # sent, but not audible yet (lead + output latency)
-    assert hub.playback_start == pytest.approx(t0 + 0.19, abs=0.02)
-    assert hub.playback_until == pytest.approx(t0 + 0.69, abs=0.02)  # audible tail ends 160 ms after the data
-    hub._queue_playback(0.5)  # queued behind it, gapless
-    assert hub.playback_until == pytest.approx(t0 + 1.19, abs=0.02)
+    (start, end), = hub.audible
+    assert start == pytest.approx(t0 + 0.19, abs=0.02)
+    assert end == pytest.approx(t0 + 0.69, abs=0.02)  # audible tail ends 160 ms after the data
+    assert hub.sched_until == pytest.approx(t0 + 0.53, abs=0.02)  # the app's own cursor has no output latency
+    hub._queue_playback(0.5)  # arrives before the cursor: appended gaplessly to the same run
+    assert len(hub.audible) == 1 and hub.audible[0][1] == pytest.approx(t0 + 1.19, abs=0.02)
     _time.sleep(0.2)
     assert hub.playing()
+
+
+def test_chunk_after_the_queue_ran_dry_starts_a_new_run_with_its_own_lead():
+    """The app's queue ran dry but the last chunk's tail is still in the output buffer when the next chunk comes:
+    the app schedules it with a fresh 30 ms lead, so there's a real gap; it is not one continuous run."""
+    from hikari_core.config import Config
+    from hikari_core.engines import Engines
+    from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+    from hikari_core.server import Hub
+
+    hub = Hub(Config(engines="mock", output_latency_ms=160), Engines(MockSTT(), MockLLM(), MockTTS()))
+    hub._queue_playback(0.1)  # cursor at +0.13 s; audible +0.19 → +0.29 s
+    _time.sleep(0.2)  # past the cursor, inside the audible tail
+    assert hub.playing()
+    t1 = _time.monotonic()
+    hub._queue_playback(0.3)
+    assert len(hub.audible) == 2  # two runs, not one stretched run
+    first, second = hub.audible
+    assert second[0] == pytest.approx(t1 + 0.19, abs=0.02)  # new lead + output latency
+    assert second[0] > first[1]  # a real gap between the first run's tail and the second run
+    _time.sleep(first[1] - _time.monotonic() + 0.02)  # inside the gap
+    assert not hub.playing()  # speech here is the user's, not echo
+    hub._stop_playback()
+    assert hub.audible == [] and not hub.playing()
+
+
+def test_turn_models_load_lazily_not_before_the_server_starts():
+    from hikari_core.config import Config
+    from hikari_core.engines import Engines
+    from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+    from hikari_core.server import Hub
+
+    hub = Hub(Config(engines="auto"), Engines(MockSTT(), MockLLM(), MockTTS()))
+    assert hub.make_detector is None  # nothing loaded or downloaded in the constructor
 
 
 def test_cough_while_she_is_thinking_does_not_cancel_her_reply():

@@ -13,6 +13,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
@@ -97,27 +98,47 @@ class Hub:
         self.last_reply: tuple[str, Turn, dict | None] | None = None
         self.turn_lock = asyncio.Lock()
         self._prime_task: asyncio.Task | None = None
-        # When her voice is audible in the app (monotonic s), estimated from tts.chunk durations. The app schedules
-        # the first chunk of a run 30 ms ahead (audio/playback.ts) and the output device adds its own latency, so
-        # sound starts later than the chunk is sent and its tail is still audible after the audio data ends.
         # Audio of the running turn when it came from an open-mic pause (joined to what follows if the user goes on).
         self.turn_vad_audio: np.ndarray | None = None
-        self.playback_start = 0.0
-        self.playback_until = 0.0
+        # When her voice is audible in the app, mirrored from its playback queue (audio/playback.ts):
+        # - `sched_until` follows the app's scheduling cursor. A chunk that arrives before the cursor is appended
+        #   gaplessly; one that arrives after it starts a new run, scheduled 30 ms ahead (PLAYBACK_LEAD_S).
+        # - Each run is audible from its scheduled start to its end, both shifted by the output latency. Runs are kept
+        #   separately, because a new run can start while the previous run's tail is still in the output buffer.
+        self.sched_until = 0.0
+        self.audible: list[list[float]] = []  # [start, end] in monotonic s
         self.output_latency_s = cfg.output_latency_ms / 1000
         self.last_barge_in = 0.0
-        self.make_detector = build_detector_factory(cfg.engines)
+        # Silero + Smart Turn are only needed for open mic: loaded in the background warmup or on the first open-mic
+        # chunk, never before the server accepts connections.
+        self.make_detector: Callable[[], TurnDetector] | None = None
+        self._detector_lock = asyncio.Lock()
 
     def playing(self) -> bool:
-        return self.playback_start <= time.monotonic() < self.playback_until
+        now = time.monotonic()
+        self.audible = [run for run in self.audible if run[1] > now]
+        return any(start <= now for start, _ in self.audible)
 
     def _queue_playback(self, duration_s: float) -> None:
         now = time.monotonic()
-        if now >= self.playback_until:  # nothing queued: a new run starts after the lead and the output latency
-            self.playback_start = now + PLAYBACK_LEAD_S + self.output_latency_s
-            self.playback_until = self.playback_start + duration_s
-        else:  # gapless: appended to what is already queued
-            self.playback_until += duration_s
+        if now >= self.sched_until or not self.audible:  # the app's queue ran dry: a new run, with a fresh lead
+            start = now + PLAYBACK_LEAD_S
+            self.sched_until = start + duration_s
+            self.audible.append([start + self.output_latency_s, self.sched_until + self.output_latency_s])
+        else:  # appended gaplessly to the current run
+            self.sched_until += duration_s
+            self.audible[-1][1] = self.sched_until + self.output_latency_s
+
+    def _stop_playback(self) -> None:
+        """The app stops her audio at once (barge-in, a new turn); nothing more will be audible."""
+        self.sched_until = 0.0
+        self.audible = []
+
+    async def detector_factory(self) -> Callable[[], TurnDetector]:
+        async with self._detector_lock:
+            if self.make_detector is None:
+                self.make_detector = await asyncio.to_thread(build_detector_factory, self.cfg.engines)
+            return self.make_detector
 
     # ---------- sending ----------
 
@@ -176,7 +197,7 @@ class Hub:
                 await self.start_turn(client, "text", text=p.text)
             case "barge_in":
                 self.last_barge_in = time.monotonic()
-                self.playback_until = 0.0
+                self._stop_playback()
                 if self.turn_task and not self.turn_task.done():
                     await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
                 else:
@@ -225,7 +246,7 @@ class Hub:
     async def on_open_mic(self, client: Client, samples: np.ndarray, rate: int) -> None:
         """Always-listening: the core decides where turns start and end (VAD + Smart Turn)."""
         if client.detector is None:
-            client.detector = self.make_detector()
+            client.detector = (await self.detector_factory())()
         client.last_open_mic_at = time.monotonic()
         if rate != STT_RATE:
             samples = resample(samples, rate, STT_RATE)
@@ -383,7 +404,7 @@ class Hub:
         if not task or task.done() or not turn:
             return
         log.info("[%s] interrupted (%s)", turn.turn_id, why)
-        self.playback_until = 0.0  # the app stops her audio on barge-in / a new turn
+        self._stop_playback()  # the app stops her audio on barge-in / a new turn
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
@@ -410,6 +431,10 @@ class Hub:
         self.prime_llm()
         if self._prime_task:
             await self._prime_task
+        try:  # open-mic turn models last: push-to-talk doesn't need them
+            await self.detector_factory()
+        except Exception as e:  # noqa: BLE001 — loaded again on the first open-mic chunk
+            log.warning("turn-taking models not loaded yet: %s", e)
         log.info("models ready in %.1f s", time.monotonic() - t0)
 
 
