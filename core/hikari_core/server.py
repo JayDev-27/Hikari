@@ -213,7 +213,8 @@ class Hub:
             async def emit(type_: str, payload: dict) -> None:
                 await self.broadcast(type_, payload, requester, turn_id)
 
-            turn = Turn(self.engines, emit, turn_id, messages)
+            turn = Turn(self.engines, emit, turn_id, messages,
+                        context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens)
             coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)

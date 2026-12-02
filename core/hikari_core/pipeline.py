@@ -19,6 +19,7 @@ import numpy as np
 from .audio import encode_pcm16, trim_silence
 from .engines import Engines
 from .engines.llm import LLMError
+from .prompt import fit_history
 from .text.language import guess_language, has_devanagari
 from .text.sentences import SentenceSplitter
 from .text.tags import Cue, TagParser
@@ -84,11 +85,13 @@ def _gesture_at_ms(phonemes: list[dict], duration_ms: float, ratio: float) -> fl
 
 
 class Turn:
-    def __init__(self, engines: Engines, emit: Emit, turn_id: str, messages: list[dict[str, str]]) -> None:
+    def __init__(self, engines: Engines, emit: Emit, turn_id: str, messages: list[dict[str, str]],
+                 context_budget: int | None = None) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
         self.turn_id = turn_id
         self.messages = messages  # system + history; the user message is appended here
+        self.context_budget = context_budget  # prompt tokens allowed; the oldest history is dropped to fit
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -135,7 +138,13 @@ class Turn:
         # the reply in the user's language.
         hint = language_hint(user_lang, user_text)
         content = f"{user_text}\n\n({hint})" if hint else user_text
-        messages = [*self.messages, {"role": "user", "content": content}]
+        system, history = self.messages[:1], self.messages[1:]
+        if self.context_budget is not None and system:
+            kept = fit_history(system[0]["content"], history, content, self.context_budget)
+            if len(kept) < len(history):
+                log.info("[%s] dropped %d old messages to fit the context", self.turn_id, len(history) - len(kept))
+            history = kept
+        messages = [*system, *history, {"role": "user", "content": content}]
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
         cues: list[Cue] = []
 

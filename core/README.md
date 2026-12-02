@@ -128,26 +128,29 @@ Two columns matter, both counted from the end of speech (or the end of typing):
   WebSocket delivery and WebAudio scheduling (a few ms) are not included.
 
 Each turn uses a production-sized prompt: a real persona (`--character`, default `hiyori`) and a full conversation
-history (`--history`, default 12 exchanges, the core's maximum).
+history (`--history`, default 12 exchanges, the core's maximum). Each call also gets one new latest exchange, like a
+real conversation, so only the long shared prefix can come from Ollama's prompt cache.
 
 M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, persona hiyori with 12 earlier exchanges, median of 3
-runs (2026-12-02). The Mac was also running other apps, so runs vary by a few hundred ms. Other runs today measured
-1.0–1.4 s in core.
+runs (2026-12-03):
 
 | Case | STT | LLM first token | first sentence | in core | **audible (+160 ms)** |
 |---|---:|---:|---:|---:|---:|
-| voice, English | 0.15 s | 0.24 s | 0.69 s | 1.20 s | **1.36 s** |
-| voice, Hindi | 0.17 s | 0.26 s | 0.51 s | 0.99 s | **1.15 s** ✓ |
-| voice, Hinglish | 0.19 s | 0.34 s | 0.59 s | 1.06 s | **1.22 s** |
-| text, English | — | 0.16 s | 0.55 s | 1.10 s | **1.26 s** |
-| text, Hinglish | — | 0.10 s | 0.34 s | 0.82 s | **0.98 s** ✓ |
+| voice, English | 0.30 s | 0.76 s | 0.86 s | 1.42 s | **1.58 s** |
+| voice, Hindi | 0.32 s | 6.12 s | 6.34 s | 7.18 s | **7.34 s** |
+| voice, Hinglish | 0.38 s | 0.95 s | 1.23 s | 1.98 s | **2.14 s** |
+| text, English | — | 0.42 s | 0.77 s | 1.34 s | **1.50 s** |
+| text, Hinglish | — | 0.57 s | 1.22 s | 2.18 s | **2.34 s** |
 
-Ollama's prompt cache keeps the long persona and history prefix cheap, so the LLM's first token arrives 0.1–0.35 s
-after the end of input.
+**The 1.2 s target is not met.** The LLM's prompt processing decides it:
+- **Cache reused:** when Ollama reuses the cached prefix, processing the ~1,500-token prompt takes 0.28–0.48 s.
+- **Cache missed:** in about a third of calls, Ollama processes the whole prompt again, which takes ~5.8 s. The
+  Hindi median above landed on misses.
+- **Earlier figures were optimistic:** the 1.0–1.4 s figures from 2026-12-02 came from runs that replayed identical
+  prompts. DECISIONS 2026-12-03 has the details.
 
 At the end of M0 the in-core times were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each
-change. With `--stt whisper`, voice turns take about 1.3 s longer. **The 1.2 s target is not met end to end with
-Bluetooth output yet.** The local LLM (~18 tok/s) is now the largest stage.
+change. With `--stt whisper`, voice turns take about 1.3 s longer.
 
 These are push-to-talk turns measured from key release. Always-listening turns will add the VAD and turn-detection
 wait (~200–300 ms, research 03).

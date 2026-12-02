@@ -9,7 +9,9 @@ made with macOS `say` (English, Hindi, and Hinglish with English words), so no r
 
 Each turn gets a production-sized prompt: a real character's persona.md (`--character`, default hiyori) and a full
 conversation history (`--history`, default 12 exchanges = the core's maximum), like `Hub.start_turn` builds once a
-conversation is under way. `--character none --history 0` measures a first turn with no persona.
+conversation is under way. Each call also gets one new latest exchange, so no call replays an exact earlier prompt
+(a real conversation's previous turn is always new); only the long shared prefix can come from the LLM's prompt cache.
+`--character none --history 0` measures a first turn with no persona.
 
 Columns (ms since end of speech / end of typing):
   stt        speech-to-text finished (voice turns only)
@@ -193,12 +195,25 @@ async def main() -> int:
     cases += [(c, None) for c in TEXT if not ours.only or c[0] in ours.only]
 
     rows: list[dict] = []
+    # Every call gets one new latest exchange, like a real conversation, where the previous turn is always new. So
+    # the long shared prefix (system prompt + older history) can come from the LLM's prompt cache, but no call
+    # replays an exact earlier prompt, including the unmeasured warm-up pass below.
+    call_no = 0
+
+    def with_fresh_exchange() -> list[dict[str, str]]:
+        nonlocal call_no
+        call_no += 1
+        if len(messages) == 1 and ours.history == 0:
+            return messages  # --history 0: a first turn, nothing earlier
+        return [*messages, {"role": "user", "content": f"Quick one, number {call_no}: did you like the movie?"},
+                {"role": "assistant", "content": f"Hmm, scene {call_no} was my favourite, honestly. What about you?"}]
+
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
-        await run_case(engines, stt_t, tts_t, case, audio, messages)
+        await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange())
     for i in range(ours.runs):
         for case, audio in cases:
-            r = await run_case(engines, stt_t, tts_t, case, audio, messages)
+            r = await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange())
             r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)

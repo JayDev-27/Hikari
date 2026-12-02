@@ -34,6 +34,7 @@ class Config:
     llm_api_key: str | None = field(default=None, repr=False)
     llm_temperature: float = 0.8
     llm_max_tokens: int = 300
+    llm_num_ctx: int = 8192  # context size; the core drops the oldest history to fit it (prompt.fit_history)
     history_turns: int = 12
     # TTS
     tts_voice_en: str = "af_heart"
@@ -71,6 +72,8 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
                    help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url")
     p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
     p.add_argument("--llm-base-url", default=env.get("HIKARI_LLM_BASE_URL"))
+    p.add_argument("--llm-num-ctx", type=int, default=int(env.get("HIKARI_LLM_NUM_CTX", Config.llm_num_ctx)),
+                   help="context size in tokens; the oldest history is dropped to fit it (default 8192)")
     p.add_argument("--voice-en", default=env.get("HIKARI_VOICE_EN", Config.tts_voice_en))
     p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
     p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
@@ -84,6 +87,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         llm_provider=a.llm_provider,
         llm_model=a.llm_model,
         llm_base_url=a.llm_base_url,
+        llm_num_ctx=a.llm_num_ctx,
         tts_voice_en=a.voice_en,
         tts_voice_hi=a.voice_hi,
         tts_device=a.tts_device,
