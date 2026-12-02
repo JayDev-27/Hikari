@@ -16,6 +16,8 @@ Nothing in this table is committed to git unless marked "committed".
 | Whisper large-v3-turbo, MLX 4-bit (`mlx-community/whisper-large-v3-turbo-q4`) | Hugging Face (OpenAI weights, converted by mlx-community) | MIT | Keep the licence notice if bundled | B, core STT fallback (`--stt whisper`); fetched by `scripts/fetch_models.py` into the HF cache |
 | Kokoro-82M (`hexgrad/Kokoro-82M`) + voices `af_heart`, `hf_alpha` | Hugging Face | Apache-2.0 | Keep the licence notice if bundled | B, core M0 TTS; fetched into the HF cache |
 | espeak-ng (via `espeakng-loader`, Kokoro's Hindi G2P) | PyPI wheel | GPL-3.0 | Used as a separate library in the dev core; check before bundling it in the signed app (M8) | B, dependency |
+| Silero VAD v5 ONNX (`onnx-community/silero-vad`, revision `e71cae9`, `onnx/model.onnx`) | Hugging Face (snakers4/silero-vad weights) | MIT | Keep the licence notice if bundled | B, core always-listening VAD; fetched into the HF cache |
+| Smart Turn v3.2 CPU (`pipecat-ai/smart-turn-v3`, revision `f766f81`, `smart-turn-v3.2-cpu.onnx`) | Hugging Face | BSD-2-Clause | Keep the copyright notice and licence if bundled | B, core always-listening end-of-turn model; fetched into the HF cache |
 | Qwen3.5 4B (`qwen3.5:4b`, Ollama) | Ollama library | Apache-2.0 | None for local use | B, core M0 default LLM; `ollama pull`, Ollama's store |
 | Character packs (`characters/*/character.json`, persona.md) | this repo | project licence | — | committed |
 | Authored Cubism rigs, textures and motions (`characters/{makima,reze,rize,lu-guang,cheng-xiaoshi}/model/`) | Hikari rigs and illustrations based on official character sheets | Underlying franchise designs belong to their respective rights holders | See each pack’s source | committed |

@@ -6,6 +6,7 @@
 - Hima-ASR     Prahaladha/hima-asr-mlx-4bit (pinned)     (Apache-2.0 + Gemma Terms of Use, 0.38 GB) → HF cache
 - Whisper STT  mlx-community/whisper-large-v3-turbo-q4   (MIT, 0.46 GB; `--stt whisper`, skip with --no-whisper)
 - Kokoro TTS   hexgrad/Kokoro-82M + the en/hi voices        (Apache-2.0, ~0.35 GB) → Hugging Face cache
+- Turn-taking  onnx-community/silero-vad + pipecat-ai/smart-turn-v3 (pinned; MIT / BSD-2, 11 MB) → HF cache
 - LLM          `ollama pull qwen3.5:4b`                      (~4 GB) → Ollama's store
 
 Needs `uv sync --extra speech` first. Override the cache with HF_HOME.
@@ -26,6 +27,11 @@ HIMA_FILES = ["config.json", "model.safetensors", "mel_filters.npy", "tokenizer.
               "preprocessor_config.json", "LICENSE", "NOTICE"]
 KOKORO = "hexgrad/Kokoro-82M"
 KOKORO_FILES = ["config.json", "kokoro-v1_0.pth", "voices/af_heart.pt", "voices/hf_alpha.pt"]
+# Same as core/hikari_core/turns.py SILERO / SMART_TURN.
+TURN_MODELS = [
+    ("onnx-community/silero-vad", "e71cae966052b992a7eca6b17738916ce0eca4ec", "onnx/model.onnx"),
+    ("pipecat-ai/smart-turn-v3", "f766f81d3cfdf7737ac64aad813d91bbfd56bf93", "smart-turn-v3.2-cpu.onnx"),
+]
 
 
 def main() -> int:
@@ -50,6 +56,9 @@ def main() -> int:
     print(f"→ {KOKORO}")
     for f in KOKORO_FILES + [f"voices/{v}.pt" for v in a.voices]:
         hf_hub_download(KOKORO, f)
+    for repo, revision, name in TURN_MODELS:  # always-listening mode
+        print(f"→ {repo} {name}")
+        hf_hub_download(repo, name, revision=revision)
 
     if not a.no_llm:
         if not shutil.which("ollama"):

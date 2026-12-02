@@ -19,7 +19,7 @@ import numpy as np
 from huggingface_hub import snapshot_download
 
 from ..audio import STT_RATE, resample, split_windows
-from ..text.language import hima_language
+from ..text.language import hima_language, strip_foreign_words
 from . import Transcript
 from .vendor.hima_mlx import HimaMLX  # ImportError here = speech extra (mlx-lm) not installed
 
@@ -32,6 +32,10 @@ FILES = ["config.json", "model.safetensors", "mel_filters.npy", "tokenizer.json"
          "preprocessor_config.json", "LICENSE", "NOTICE"]
 MAX_SECONDS = 30  # the model takes 1–30 s clips; longer utterances are split (audio.split_windows) and joined
 _TAG = re.compile(r"^\s*<(\w+) (\w+)>")
+_NON_LATIN = re.compile(r"[^\W\d_a-z']", re.UNICODE)  # any letter outside a–z (text is lowercased)
+# On an English transcript, the model sometimes writes an unfamiliar name in another script ("hi சொல்லi" for
+# "Hikari", from a VAD-cut clip). Forcing `<english native>` on the same audio gives the same output, so such words
+# are dropped instead: the LLM copes with a missing name better than with Tamil letters.
 
 
 class HimaSTT:
@@ -63,6 +67,8 @@ class HimaSTT:
         tag_language = tag.group(1) if tag else None
         if tag_language == "hindi":
             text, _ = m._write(frames, "hi", "mixed")
+        elif tag_language == "english" and _NON_LATIN.search(text):
+            text = strip_foreign_words(text)
         return text, tag_language
 
     def transcribe(self, samples: np.ndarray, rate: int) -> Transcript:

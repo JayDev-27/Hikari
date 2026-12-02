@@ -21,12 +21,13 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from starlette.websockets import WebSocketState
 
-from .audio import decode_pcm
+from .audio import STT_RATE, decode_pcm, resample
 from .config import Config
 from .engines import Engines, build
 from .pipeline import Turn, TurnResult, heard_text
 from .prompt import system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
+from .turns import TurnDetector, build_detector_factory
 
 log = logging.getLogger("hikari.core")
 
@@ -53,7 +54,12 @@ class Client:
     role: str = "?"
     audio: list[np.ndarray] = field(default_factory=list)
     audio_rate: int = 16000
-    warned_open_mic: bool = False
+    detector: TurnDetector | None = None  # always-listening turn-taking, created on the first open-mic chunk
+    # The current open-mic utterance started while her audio was playing (likely her own voice coming back
+    # through the mic). It only becomes a turn if the app confirmed an interruption with barge_in.
+    utterance_during_playback: bool = False
+    last_vad_audio: np.ndarray | None = None  # audio of the last open-mic turn this client started
+    carry_audio: np.ndarray | None = None  # a turn cut off too early (the user kept talking): joined to the next
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send(self, env: dict) -> None:
@@ -87,6 +93,13 @@ class Hub:
         self.last_reply: tuple[str, Turn, dict | None] | None = None
         self.turn_lock = asyncio.Lock()
         self._prime_task: asyncio.Task | None = None
+        # When her queued audio should finish playing in the app (monotonic s), estimated from tts.chunk durations.
+        self.playback_until = 0.0
+        self.last_barge_in = 0.0
+        self.make_detector = build_detector_factory(cfg.engines)
+
+    def playing(self) -> bool:
+        return time.monotonic() < self.playback_until
 
     # ---------- sending ----------
 
@@ -96,6 +109,8 @@ class Hub:
 
     async def broadcast(self, type_: str, payload: dict, requester: Client | None, turn_id: str | None) -> None:
         self._check(type_, payload)
+        if type_ == "tts.chunk":  # the app plays chunks back to back
+            self.playback_until = max(time.monotonic(), self.playback_until) + payload.get("durationMs", 0) / 1000
         env = envelope(type_, payload, turn_id=turn_id)
         targets = [c for c in self.clients.values() if c.role == "ui" or c is requester]
         await asyncio.gather(*(c.send(env) for c in targets))
@@ -142,6 +157,8 @@ class Hub:
             case "text.in":
                 await self.start_turn(client, "text", text=p.text)
             case "barge_in":
+                self.last_barge_in = time.monotonic()
+                self.playback_until = 0.0
                 if self.turn_task and not self.turn_task.done():
                     await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
                 else:
@@ -173,9 +190,7 @@ class Hub:
 
     async def on_audio(self, client: Client, p) -> None:
         if not p.pushToTalk:
-            if not client.warned_open_mic:
-                client.warned_open_mic = True
-                log.warning("always-listening audio ignored: VAD turn-taking arrives in M1 (use push-to-talk)")
+            await self.on_open_mic(client, decode_pcm(p.data, p.encoding), p.sampleRate)
             return
         if not client.audio and self.turn_task and not self.turn_task.done():
             # Pressing push-to-talk while she's thinking or talking interrupts her.
@@ -186,6 +201,40 @@ class Hub:
         total = sum(len(a) for a in client.audio)
         while total > MAX_UTTERANCE_S * client.audio_rate and len(client.audio) > 1:
             total -= len(client.audio.pop(0))
+
+    async def on_open_mic(self, client: Client, samples: np.ndarray, rate: int) -> None:
+        """Always-listening: the core decides where turns start and end (VAD + Smart Turn)."""
+        if client.detector is None:
+            client.detector = self.make_detector()
+        if rate != STT_RATE:
+            samples = resample(samples, rate, STT_RATE)
+        # Smart Turn takes ~50 ms on CPU: keep it off the event loop so replies keep streaming meanwhile.
+        for ev in await asyncio.to_thread(client.detector.feed, samples):
+            if ev.kind == "speech_start":
+                client.utterance_during_playback = self.playing()
+                if client.utterance_during_playback:
+                    continue  # maybe her own voice; the app's barge_in (if any) decides
+                if self.turn_task and not self.turn_task.done():
+                    # She was still thinking (no audio yet) and the user went on talking: their turn wasn't over.
+                    # Drop the early reply without remembering it, and keep what they said so far for the next turn.
+                    if self.turn_requester is client and client.last_vad_audio is not None:
+                        client.carry_audio = client.last_vad_audio
+                    await self.cancel_turn(None, None, why="user kept talking", remember=False)
+                await self.broadcast("state", {"state": "listening"}, client, None)
+            elif ev.kind == "turn_end":
+                started_during_playback = client.utterance_during_playback
+                client.utterance_during_playback = False
+                if started_during_playback and self.last_barge_in < time.monotonic() - len(ev.audio) / STT_RATE:
+                    log.info("ignored %.1f s of speech heard while she was talking (no barge_in: likely echo)",
+                             len(ev.audio) / STT_RATE)
+                    continue
+                audio = ev.audio
+                if client.carry_audio is not None:
+                    audio = np.concatenate([client.carry_audio, audio])
+                    client.carry_audio = None
+                log.info("utterance (vad, %s): %.2f s", ev.reason, len(audio) / STT_RATE)
+                client.last_vad_audio = audio
+                await self.start_turn(client, "vad", samples=audio, rate=STT_RATE, eos_ago_s=ev.silence_ms / 1000)
 
     async def end_utterance(self, client: Client) -> None:
         chunks, client.audio = client.audio, []
@@ -200,7 +249,8 @@ class Hub:
     # ---------- turns ----------
 
     async def start_turn(self, requester: Client, reason: str, *, text: str | None = None,
-                         samples: np.ndarray | None = None, rate: int = 16000) -> None:
+                         samples: np.ndarray | None = None, rate: int = 16000, eos_ago_s: float = 0.0) -> None:
+        """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it."""
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
             self.last_reply = None
@@ -214,6 +264,7 @@ class Hub:
                 await self.broadcast(type_, payload, requester, turn_id)
 
             turn = Turn(self.engines, emit, turn_id, messages)
+            turn.t0 -= eos_ago_s
             coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
@@ -268,15 +319,18 @@ class Hub:
             del h[idx]
         log.info("[%s] interrupted during playback; history trimmed to what was heard", turn.turn_id)
 
-    async def cancel_turn(self, played_until_seq: int | None, played_ms: float | None, why: str) -> None:
+    async def cancel_turn(self, played_until_seq: int | None, played_ms: float | None, why: str,
+                          remember: bool = True) -> None:
+        """remember=False: the user's words go into the next turn instead (they kept talking)."""
         task, turn, requester = self.turn_task, self.turn, self.turn_requester
         if not task or task.done() or not turn:
             return
         log.info("[%s] interrupted (%s)", turn.turn_id, why)
+        self.playback_until = 0.0  # the app stops her audio on barge-in / a new turn
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
-        if turn.result.user is not None:
+        if remember and turn.result.user is not None:
             self._remember(self.turn_char_id, turn.result.user,
                            heard_text(turn.result.spoken, played_until_seq, played_ms))
         await self.broadcast("tts.end", {"reason": "barge_in"}, requester, turn.turn_id)

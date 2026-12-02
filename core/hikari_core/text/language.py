@@ -36,5 +36,10 @@ def hima_language(tag_language: str | None, text: str) -> str:
     return guess_language(text) if text else "unknown"
 
 
+def strip_foreign_words(text: str) -> str:
+    """Drop words that contain letters outside Latin a–z (for an English-tagged transcript)."""
+    return " ".join(w for w in text.split() if not re.search(r"[^\W\d_a-zA-Z'’]", w))
+
+
 def has_devanagari(text: str) -> bool:
     return bool(_DEVANAGARI.search(text))

@@ -116,6 +116,12 @@ class TestLanguage:
         assert hima_language(None, "hello there friend") == "en"
         assert hima_language("tamil", "") == "unknown"
 
+    def test_strip_foreign_words(self):
+        from hikari_core.text.language import strip_foreign_words
+
+        assert strip_foreign_words("hi சொல்லi can you remind me at 10") == "hi can you remind me at 10"
+        assert strip_foreign_words("it's fine") == "it's fine"
+
     def test_scripts(self):
         assert guess_language("नमस्ते, कैसे हो?") == "hi"
         assert guess_language("Hello, how are you?") == "en"

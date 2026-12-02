@@ -103,9 +103,20 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
   then `tts.chunk` (`state speaking` before the first chunk) → `tts.end {complete}` → `state idle`. An interrupted
   turn ends with `tts.end {barge_in}` before the next turn starts. A failure sends `error {recoverable: true}` and
   then `tts.end {error}`.
-- `latency.mark`: `eos`, `stt_final`, `llm_first_token`, `tts_first_chunk` (ms since end of speech).
+- `latency.mark`: `eos`, `stt_final`, `llm_first_token`, `tts_first_chunk`, in ms since the end of speech. For
+  always-listening turns, that includes the silence the core waited for.
+- **Always-listening** (`audio.in.chunk {pushToTalk: false}`, the app's open-mic mode) is in `hikari_core/turns.py`:
+  - **Detection:** Silero VAD finds speech and sends `state listening`. After 200 ms of silence, Smart Turn v3.2
+    scores the last ≤ 8 s of audio. Above 0.5 the turn ends (`turn.start {reason: "vad"}`); otherwise the turn ends
+    after 1.5 s of silence. Blips under 250 ms are dropped. Without the models (mock engines, missing extra), a
+    loudness VAD with a 700 ms silence endpoint stands in.
+  - **Her own voice:** speech that starts while her audio is still playing (estimated from `tts.chunk` durations)
+    becomes a turn only if the app also sent `barge_in`. Otherwise it's treated as echo of her voice and ignored.
+  - **Pauses mid-sentence:** if the user goes on talking while she's still thinking, the early reply is dropped
+    without being remembered, and its audio is joined to the rest of the sentence.
+  - **Not tested with a real voice yet.** Smart Turn scores almost every point of the `say` test clips as finished,
+    so it needs testing with a person in the app.
 - **Not implemented yet:**
-  - always-listening audio (`pushToTalk: false`) is ignored until Silero VAD lands (M1);
   - `memory.query` returns an empty result, and `memory.upsert` / `memory.delete` return
     `error memory.*_failed` (M5);
   - Voice Lab returns `error voice_lab.not_implemented` (M6);

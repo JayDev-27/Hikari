@@ -2,6 +2,50 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-03 — Always-listening turns in the core; Ollama prompt-cache misses found (B)
+
+- **Always-listening (`pushToTalk: false`) now produces turns.** It follows research 03 §2: Silero VAD, then Smart
+  Turn v3.2 after 200 ms of silence (above 0.5 = the user is done), and a forced end after 1.5 s of silence.
+  - Both are small ONNX models, run with onnxruntime and our own code:
+    - `onnx-community/silero-vad`, MIT, 2.2 MB;
+    - `pipecat-ai/smart-turn-v3` → `smart-turn-v3.2-cpu.onnx`, BSD-2, 8.7 MB.
+  - Both are pinned and downloaded by `fetch_models.py`. The `silero-vad` PyPI package wasn't used, because it
+    requires torch even in ONNX mode.
+  - Smart Turn takes ~50 ms per check on this M2, not the ~12 ms its blog quotes, so detection runs off the event
+    loop.
+  - With mock engines or without the models, a loudness VAD with a 700 ms silence endpoint stands in.
+- **Her own voice through the mic:** the core estimates when her queued audio stops playing (from `tts.chunk`
+  `durationMs`, reset on barge-in or a new turn). Speech that started while she was playing becomes a turn only if
+  the app sent `barge_in` during it. In open-mic mode the app's local VAD does that when the user really talks over
+  her (DECISIONS M1, A). Otherwise the speech is dropped as echo and logged.
+- **Pauses mid-sentence:** if speech resumes while she is still thinking (no audio yet), the early reply is cancelled
+  without being written to history. Its audio is kept and joined to the rest of the sentence.
+  - Seen with the Hinglish clip: Smart Turn ended the turn after "यार,". The joined audio was then transcribed in
+    full: "यार कल मेरी meeting है मुझे reminder चाहिए".
+- **`state listening`** is sent when speech starts (not for speech treated as echo). `turn.start {reason: "vad"}`
+  starts the turn, and its latency marks include the silence the core waited for.
+- **Hima-ASR fix:** on an English transcript of a VAD-cut clip, Hima wrote "Hikari" in Tamil letters
+  ("hi சொல்லi"). Forcing `<english native>` gave the same output, so words in non-Latin scripts are now dropped from
+  English-tagged transcripts.
+- **Verified:**
+  - 69 tests, including the detector state machine, open-mic turns through the hub, the echo guard both ways,
+    joining a cut-off turn, resampling, and the fetch-script pins.
+  - Real core with Silero + Smart Turn, fed open-mic WAVs at real-time pace: English, Hindi and Hinglish. The turn
+    ended 85–106 ms after the clip's end, and the transcripts were correct.
+  - **Not verified:** a real voice in the app's open-mic mode (`VITE_MIC_MODE=open pnpm dev`). Smart Turn scored
+    almost every cut point of the `say` clips as finished (0.6–0.98), so its accuracy can only be judged on real
+    speech.
+- **Found: Ollama's prompt cache misses often with `qwen3.5:4b`.** A production-sized prompt (persona plus 12
+  exchanges, ~1,450 tokens) takes 75–210 ms to process on a cache hit, and **2.5–5.6 s on a miss**.
+  - Misses happened in about half the turns, even for an identical prompt. With an 880-token prompt (no history),
+    every turn after warmup hit.
+  - So the latency figures in the 2026-12-02 entry are cache-hit figures. A miss adds 2–5 s to the first token.
+  - Likely factors, unconfirmed:
+    - qwen3.5's hybrid architecture, where some layers carry a running state the MLX runner may not always reuse;
+    - Ollama 0.40.19's cache management;
+    - memory pressure on a 16 GB Mac.
+  - This needs its own investigation: a smaller prompt or history, another local model, or an Ollama setting.
+
 ## 2026-12-02 — M1 latency: ~1.0–1.4 s in core, Hima-ASR is the default STT (B)
 
 - **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
