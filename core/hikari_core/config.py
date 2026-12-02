@@ -42,6 +42,9 @@ class Config:
     tts_device: str = "cpu"  # cpu | mps (Kokoro)
     say_voice_en: str = "Samantha"
     say_voice_hi: str = "Lekha"
+    # The app's audio output latency (device buffer, Bluetooth…), for the always-listening echo guard's playback
+    # timeline. 160 ms = measured with Bluetooth headphones on an M2 (docs/PLAN.md avsync); built-in speakers are lower.
+    output_latency_ms: float = 160.0
     log_level: str = "INFO"
 
     @property
@@ -74,6 +77,9 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     p.add_argument("--voice-en", default=env.get("HIKARI_VOICE_EN", Config.tts_voice_en))
     p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
     p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
+    p.add_argument("--output-latency-ms", type=float,
+                   default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
+                   help="the app's audio output latency, for the always-listening echo guard (default 160)")
     p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
     a = p.parse_args(argv)
     return Config(
@@ -87,5 +93,6 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         tts_voice_en=a.voice_en,
         tts_voice_hi=a.voice_hi,
         tts_device=a.tts_device,
+        output_latency_ms=a.output_latency_ms,
         log_level=a.log_level.upper(),
     )

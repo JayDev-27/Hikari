@@ -110,10 +110,13 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
     scores the last ≤ 8 s of audio. Above 0.5 the turn ends (`turn.start {reason: "vad"}`); otherwise the turn ends
     after 1.5 s of silence. Blips under 250 ms are dropped. Without the models (mock engines, missing extra), a
     loudness VAD with a 700 ms silence endpoint stands in.
-  - **Her own voice:** speech that starts while her audio is still playing (estimated from `tts.chunk` durations)
-    becomes a turn only if the app also sent `barge_in`. Otherwise it's treated as echo of her voice and ignored.
+  - **Her own voice:** speech that starts while her voice is audible becomes a turn only if the app also sent
+    `barge_in`. Otherwise it's treated as echo of her voice and ignored. When she's audible is estimated from
+    `tts.chunk` durations, plus the app's 30 ms scheduling lead and the output latency (`--output-latency-ms` /
+    `HIKARI_OUTPUT_LATENCY_MS`, default 160 ms for Bluetooth; set your own for speakers).
   - **Pauses mid-sentence:** if the user goes on talking while she's still thinking, the early reply is dropped
-    without being remembered, and its audio is joined to the rest of the sentence.
+    without being remembered, and its audio is joined to the rest of the sentence. Only a turn that ended on a pause
+    is joined. A text turn, or a turn cut off by the 60 s cap, never is, and joined audio is capped at 60 s.
   - **Not tested with a real voice yet.** Smart Turn scores almost every point of the `say` test clips as finished,
     so it needs testing with a person in the app.
 - **Not implemented yet:**

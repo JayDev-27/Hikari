@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time as _time
+
 import numpy as np
 import pytest
 
@@ -116,10 +118,68 @@ def test_speech_during_playback_without_barge_in_is_ignored():
         hello(ws)
         ws.send_json(env("text.in", {"text": "hi"}))  # her reply: several seconds of audio queued in the app
         until_done(ws)
+        _time.sleep(0.25)  # her voice becomes audible after the 30 ms lead + 160 ms output latency
         stream(ws, np.concatenate([tone(1.0), silence(1.0)]))  # her voice leaking back into the mic
         ws.send_json(env("memory.query", {}, id="probe"))
         assert ws.receive_json()["replyTo"] == "probe"  # no turn frames were sent before the probe reply
     assert len(llm.calls) == 1
+
+
+def test_playback_timeline_counts_lead_and_output_latency():
+    """Speech just before her voice is audible is the user's; her audible tail (after the data ends) is echo."""
+    from hikari_core.config import Config
+    from hikari_core.engines import Engines
+    from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+    from hikari_core.server import Hub
+
+    hub = Hub(Config(engines="mock", output_latency_ms=160), Engines(MockSTT(), MockLLM(), MockTTS()))
+    t0 = _time.monotonic()
+    hub._queue_playback(0.5)
+    assert not hub.playing()  # sent, but not audible yet (lead + output latency)
+    assert hub.playback_start == pytest.approx(t0 + 0.19, abs=0.02)
+    assert hub.playback_until == pytest.approx(t0 + 0.69, abs=0.02)  # audible tail ends 160 ms after the data
+    hub._queue_playback(0.5)  # queued behind it, gapless
+    assert hub.playback_until == pytest.approx(t0 + 1.19, abs=0.02)
+    _time.sleep(0.2)
+    assert hub.playing()
+
+
+def test_text_turn_after_a_voice_turn_never_joins_old_audio():
+    """Earlier voice turns must not be glued to new speech that interrupts a text turn."""
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        stream(ws, np.concatenate([tone(1.0), silence(1.0)]))  # a finished voice turn
+        until_done(ws)
+        _time.sleep(5)  # let her reply "play" so the next speech isn't treated as echo
+        ws.send_json(env("text.in", {"text": "a typed question"}))
+        while ws.receive_json()["type"] != "turn.start":
+            pass
+        stream(ws, np.concatenate([tone(0.6), silence(1.0)]))  # user speaks while the text reply is thinking
+        frames = []
+        while not any(f["type"] == "stt.final" for f in frames):
+            frames.append(ws.receive_json())
+    stt = next(f["payload"]["text"] for f in frames if f["type"] == "stt.final")
+    assert float(stt.split()[1]) < 2.0  # only the new speech (~0.6 s + pre-roll + silence), not the old 2 s turn
+
+
+def test_max_length_turns_are_not_joined():
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    hub = client.app.state.hub
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        hub.make_detector = lambda: TurnDetector(vad=EnergyVAD(), max_s=2)  # a short cap keeps the test fast
+        stream(ws, tone(7.0))  # one long uninterrupted stretch: 3 capped segments
+        stream(ws, silence(1.0), 400)
+        seen = []
+        while len([f for f in seen if f["type"] == "stt.final"]) < 1 or seen[-1]["type"] != "tts.end":
+            seen.append(ws.receive_json())
+    lengths = [float(f["payload"]["text"].split()[1]) for f in seen if f["type"] == "stt.final"]
+    assert lengths and max(lengths) <= 2.5  # every segment stays at the cap; none were concatenated
 
 
 def test_speech_during_playback_with_barge_in_becomes_a_turn():
@@ -138,7 +198,6 @@ def test_speech_during_playback_with_barge_in_becomes_a_turn():
 
 def test_turn_ended_too_early_is_joined_with_what_follows():
     """The user pauses mid-sentence, the turn ends, they go on: one reply to the whole sentence, nothing lost."""
-    import time as _time
 
     from tests.test_server import SlowTTS
 

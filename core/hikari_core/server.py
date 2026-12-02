@@ -33,6 +33,7 @@ log = logging.getLogger("hikari.core")
 
 MAX_UTTERANCE_S = 60  # push-to-talk audio kept per utterance
 MIN_UTTERANCE_S = 0.1
+PLAYBACK_LEAD_S = 0.03  # the app's scheduling lead for the first chunk of a run (apps/desktop/src/audio/playback.ts)
 
 
 def envelope(type_: str, payload: dict, turn_id: str | None = None, reply_to: str | None = None) -> dict:
@@ -58,7 +59,6 @@ class Client:
     # The current open-mic utterance started while her audio was playing (likely her own voice coming back
     # through the mic). It only becomes a turn if the app confirmed an interruption with barge_in.
     utterance_during_playback: bool = False
-    last_vad_audio: np.ndarray | None = None  # audio of the last open-mic turn this client started
     carry_audio: np.ndarray | None = None  # a turn cut off too early (the user kept talking): joined to the next
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -93,13 +93,27 @@ class Hub:
         self.last_reply: tuple[str, Turn, dict | None] | None = None
         self.turn_lock = asyncio.Lock()
         self._prime_task: asyncio.Task | None = None
-        # When her queued audio should finish playing in the app (monotonic s), estimated from tts.chunk durations.
+        # When her voice is audible in the app (monotonic s), estimated from tts.chunk durations. The app schedules
+        # the first chunk of a run 30 ms ahead (audio/playback.ts) and the output device adds its own latency, so
+        # sound starts later than the chunk is sent and its tail is still audible after the audio data ends.
+        # Audio of the running turn when it came from an open-mic pause (joined to what follows if the user goes on).
+        self.turn_vad_audio: np.ndarray | None = None
+        self.playback_start = 0.0
         self.playback_until = 0.0
+        self.output_latency_s = cfg.output_latency_ms / 1000
         self.last_barge_in = 0.0
         self.make_detector = build_detector_factory(cfg.engines)
 
     def playing(self) -> bool:
-        return time.monotonic() < self.playback_until
+        return self.playback_start <= time.monotonic() < self.playback_until
+
+    def _queue_playback(self, duration_s: float) -> None:
+        now = time.monotonic()
+        if now >= self.playback_until:  # nothing queued: a new run starts after the lead and the output latency
+            self.playback_start = now + PLAYBACK_LEAD_S + self.output_latency_s
+            self.playback_until = self.playback_start + duration_s
+        else:  # gapless: appended to what is already queued
+            self.playback_until += duration_s
 
     # ---------- sending ----------
 
@@ -110,7 +124,7 @@ class Hub:
     async def broadcast(self, type_: str, payload: dict, requester: Client | None, turn_id: str | None) -> None:
         self._check(type_, payload)
         if type_ == "tts.chunk":  # the app plays chunks back to back
-            self.playback_until = max(time.monotonic(), self.playback_until) + payload.get("durationMs", 0) / 1000
+            self._queue_playback(payload.get("durationMs", 0) / 1000)
         env = envelope(type_, payload, turn_id=turn_id)
         targets = [c for c in self.clients.values() if c.role == "ui" or c is requester]
         await asyncio.gather(*(c.send(env) for c in targets))
@@ -217,8 +231,8 @@ class Hub:
                 if self.turn_task and not self.turn_task.done():
                     # She was still thinking (no audio yet) and the user went on talking: their turn wasn't over.
                     # Drop the early reply without remembering it, and keep what they said so far for the next turn.
-                    if self.turn_requester is client and client.last_vad_audio is not None:
-                        client.carry_audio = client.last_vad_audio
+                    if self.turn_requester is client and self.turn_vad_audio is not None:
+                        client.carry_audio = self.turn_vad_audio
                     await self.cancel_turn(None, None, why="user kept talking", remember=False)
                 await self.broadcast("state", {"state": "listening"}, client, None)
             elif ev.kind == "turn_end":
@@ -230,11 +244,14 @@ class Hub:
                     continue
                 audio = ev.audio
                 if client.carry_audio is not None:
-                    audio = np.concatenate([client.carry_audio, audio])
+                    # capped like any utterance, so repeated joins can't grow without bound
+                    audio = np.concatenate([client.carry_audio, audio])[-MAX_UTTERANCE_S * STT_RATE:]
                     client.carry_audio = None
                 log.info("utterance (vad, %s): %.2f s", ev.reason, len(audio) / STT_RATE)
-                client.last_vad_audio = audio
                 await self.start_turn(client, "vad", samples=audio, rate=STT_RATE, eos_ago_s=ev.silence_ms / 1000)
+                # Joinable if the user turns out not to be done: only a pause ended this turn. A turn cut by the
+                # length cap is not joined (the user simply kept talking for over a minute).
+                self.turn_vad_audio = audio if ev.reason != "max_length" else None
 
     async def end_utterance(self, client: Client) -> None:
         chunks, client.audio = client.audio, []
@@ -254,6 +271,7 @@ class Hub:
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
             self.last_reply = None
+            self.turn_vad_audio = None  # set again by on_open_mic for a joinable open-mic turn
             self.turn_no += 1
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             char = self.character
