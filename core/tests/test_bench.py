@@ -1,0 +1,40 @@
+"""The latency benchmark builds prompts shaped like production's (scripts/bench_pipeline.py)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "bench_pipeline.py"
+
+
+@pytest.fixture(scope="module")
+def bench():
+    spec = importlib.util.spec_from_file_location("bench_pipeline", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["bench_pipeline"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_rolling_history_stays_capped_and_evicts_the_oldest(bench):
+    start = bench.prompt_messages("hiyori", 12, 12)[1:]
+    assert len(start) == 24
+    h = start
+    for n in range(1, 4):
+        h = bench.rolling_history(h, n, 12)
+        assert len(h) == 24  # never more than the production cap of 12 exchanges
+        assert h[-2]["content"].startswith(f"Quick one, number {n}")
+    assert h[0] == start[6]  # three new exchanges pushed the three oldest out
+    assert [m["role"] for m in h] == ["user", "assistant"] * 12
+
+
+def test_rolling_history_grows_until_the_cap(bench):
+    h = bench.rolling_history([], 1, 3)
+    h = bench.rolling_history(h, 2, 3)
+    assert len(h) == 4
+    h = bench.rolling_history(bench.rolling_history(h, 3, 3), 4, 3)
+    assert len(h) == 6 and h[0]["content"].startswith("Quick one, number 2")

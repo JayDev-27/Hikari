@@ -6,18 +6,25 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
 - **The benchmark no longer replays identical prompts** (Codex review of #67). Its unmeasured warm-up pass used to
   send the exact prompts the timed runs then reused, so the timed runs hit Ollama's prompt cache in a way a real
-  conversation never does. Every call now gets one new latest exchange: only the long shared prefix (system prompt
-  and older history) can be cached, as in real use.
-- **Honest results** (M2 16 GB, median of 3 runs, persona plus 12 exchanges, ~1,500 tokens):
-  - **1.5–2.3 s until the user hears her (Bluetooth), and 7.3 s for Hindi, whose median landed on cache misses.
-    No case meets 1.2 s.**
-  - When Ollama reuses the cached prefix, prompt processing takes 0.28–0.48 s. In about a third of calls it processes
-    the whole prompt again, which takes ~5.8 s.
+  conversation never does. Every call now adds one new exchange to a rolling history capped at 12 exchanges, as
+  `Hub.start_turn` keeps it. So in a full conversation the oldest exchange falls out (Codex's second review of #67:
+  only appending had kept all 12 exchanges as a fixed prefix).
+- **Honest results with a full window** (M2 16 GB, median of 3 runs, persona plus 12 rolling exchanges, ~1,400
+  tokens):
+  - **3.3–4.0 s until the user hears her (Bluetooth). No case meets 1.2 s.**
+  - Once the window slides, everything after the system prompt changes every turn. Ollama processes the whole history
+    again: ~2.0–2.5 s, and 5.5–5.9 s on a full cache miss.
+  - With a growing (not yet full) window, the old history stays a cacheable prefix, and that step took 0.28–0.48 s
+    (1.5–2.3 s heard), still with ~5.8 s misses in about a third of calls.
   - The figures in the entry below (0.98–1.36 s heard) are optimistic: they came from replayed prompts.
+  - **Design lead:** a history that only grows between summary checkpoints, instead of sliding every turn, would keep
+    a stable prefix for the cache. This is for the Ollama prompt-cache investigation.
 - **The context is configurable, and history is trimmed to fit** (Codex review of #67).
   - `--llm-num-ctx` / `HIKARI_LLM_NUM_CTX` sets the context, default 8192.
-  - Before each request, the turn drops the oldest history in whole user/assistant pairs until the estimated prompt
-    fits `num_ctx − max_tokens`. The system prompt and the current message are always kept.
+  - Before each request, the turn drops the oldest history until the estimated prompt fits `num_ctx − max_tokens`.
+    The system prompt and the current message are always kept.
+  - It drops two messages only for a verified user→assistant pair. A user message whose turn failed or was
+    interrupted has no stored reply, so it goes alone, and no kept reply loses its question (Codex review).
   - The token estimate needs no tokenizer and runs high (~3.5 Latin characters per token, ~1.2 characters per token
     for Devanagari and other scripts).
   - Without this, Ollama would truncate an oversized prompt itself, keeping its start and end, without any error.

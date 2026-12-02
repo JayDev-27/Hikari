@@ -9,8 +9,8 @@ made with macOS `say` (English, Hindi, and Hinglish with English words), so no r
 
 Each turn gets a production-sized prompt: a real character's persona.md (`--character`, default hiyori) and a full
 conversation history (`--history`, default 12 exchanges = the core's maximum), like `Hub.start_turn` builds once a
-conversation is under way. Each call also gets one new latest exchange, so no call replays an exact earlier prompt
-(a real conversation's previous turn is always new); only the long shared prefix can come from the LLM's prompt cache.
+conversation is under way. Each call adds one new exchange and the oldest falls out of the capped window, as in a long
+real conversation: no call replays an earlier prompt, and only the system prompt stays a fixed, cacheable prefix.
 `--character none --history 0` measures a first turn with no persona.
 
 Columns (ms since end of speech / end of typing):
@@ -105,6 +105,13 @@ def prompt_messages(character: str, history: int, history_turns: int) -> list[di
     return msgs
 
 
+def rolling_history(history: list[dict[str, str]], n: int, cap: int) -> list[dict[str, str]]:
+    """Append exchange `n` and keep the latest `cap` exchanges (the oldest falls out, as in a long conversation)."""
+    new = [{"role": "user", "content": f"Quick one, number {n}: did you like the movie?"},
+           {"role": "assistant", "content": f"Hmm, scene {n} was my favourite, honestly. What about you?"}]
+    return [*history, *new][-2 * cap:]
+
+
 async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list) -> dict:
     events: list[tuple[float, str, dict]] = []
     t0 = time.monotonic()
@@ -195,18 +202,20 @@ async def main() -> int:
     cases += [(c, None) for c in TEXT if not ours.only or c[0] in ours.only]
 
     rows: list[dict] = []
-    # Every call gets one new latest exchange, like a real conversation, where the previous turn is always new. So
-    # the long shared prefix (system prompt + older history) can come from the LLM's prompt cache, but no call
-    # replays an exact earlier prompt, including the unmeasured warm-up pass below.
+    # Every call gets one new latest exchange, like a real conversation, where the previous turn is always new.
+    # The history is a rolling window capped at --history exchanges, as Hub.start_turn keeps it, so in a full
+    # conversation each new exchange pushes out the oldest. Only the system prompt stays a fixed prefix, and no call
+    # replays an earlier prompt, including the unmeasured warm-up pass below.
+    system_msg, rolling = messages[:1], list(messages[1:])
     call_no = 0
 
     def with_fresh_exchange() -> list[dict[str, str]]:
-        nonlocal call_no
+        nonlocal call_no, rolling
         call_no += 1
-        if len(messages) == 1 and ours.history == 0:
-            return messages  # --history 0: a first turn, nothing earlier
-        return [*messages, {"role": "user", "content": f"Quick one, number {call_no}: did you like the movie?"},
-                {"role": "assistant", "content": f"Hmm, scene {call_no} was my favourite, honestly. What about you?"}]
+        if ours.history == 0:
+            return system_msg  # a first turn, nothing earlier
+        rolling = rolling_history(rolling, call_no, min(ours.history, cfg.history_turns))
+        return [*system_msg, *rolling]
 
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
