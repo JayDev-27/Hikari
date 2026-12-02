@@ -335,6 +335,30 @@ def test_bad_messages_and_unimplemented_ops(assert_valid):
     assert_valid([e1, e2, e3, e4])
 
 
+def test_stt_language_drives_the_reply_hint():
+    """A Hima-style transcript tagged hinglish (Devanagari + English words) gets the Devanagari-Hinglish hint, even
+    though Devanagari outnumbers Latin letters (a script count alone would say Hindi)."""
+    from hikari_core.engines import Transcript
+
+    class HinglishSTT(MockSTT):
+        def transcribe(self, samples, rate):
+            return Transcript(text="यार कल मेरी meeting है मुझे reminder चाहिए", language="hinglish")
+
+    client, llm = make_client(stt=HinglishSTT())
+    rate = 16000
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": rate, "encoding": "pcm_s16le",
+                                            "data": encode_pcm16(np.full(rate, 0.1, np.float32)), "pushToTalk": True}))
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        until_done(ws)
+        ws.send_json(env("text.in", {"text": "Aaj ka plan kya hai yaar?"}))  # typed, romanised
+        until_done(ws)
+    spoken, typed = llm.calls[0][-1]["content"], llm.calls[1][-1]["content"]
+    assert "Devanagari script, with English words in Latin letters" in spoken
+    assert "romanised Hindi" in typed
+
+
 def test_stt_flag_selects_engine_and_falls_back(monkeypatch):
     """--stt hima falls back to Whisper when Hima can't be imported; with neither, voice turns report an error."""
     import builtins

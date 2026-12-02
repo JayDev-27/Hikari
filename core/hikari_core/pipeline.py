@@ -19,7 +19,7 @@ import numpy as np
 from .audio import encode_pcm16, trim_silence
 from .engines import Engines
 from .engines.llm import LLMError
-from .text.language import guess_language
+from .text.language import guess_language, has_devanagari
 from .text.sentences import SentenceSplitter
 from .text.tags import Cue, TagParser
 
@@ -28,8 +28,18 @@ log = logging.getLogger("hikari.turn")
 Emit = Callable[..., Awaitable[None]]
 LANGUAGE_HINTS = {
     "hi": "Reply in Hindi, in Devanagari script.",
+    # Typed Hinglish is romanised: answer in kind.
     "hinglish": "Reply in Hinglish: romanised Hindi mixed with English, in Latin letters.",
+    # Spoken Hinglish comes from Hima-ASR in Devanagari with English words in Latin letters. Answer the same way:
+    # Kokoro's Hindi voice reads Devanagari properly, while romanised Hindi would go through its English voice.
+    "hinglish-devanagari": "Reply in Hinglish: Hindi in Devanagari script, with English words in Latin letters.",
 }
+
+
+def language_hint(language: str, user_text: str) -> str | None:
+    if language == "hinglish" and has_devanagari(user_text):
+        return LANGUAGE_HINTS["hinglish-devanagari"]
+    return LANGUAGE_HINTS.get(language)
 # Private-use code points mark where a cue sits inside the text stream, so the cue stays attached to
 # the right sentence and character offset through sentence splitting.
 _MARK_BASE = 0xE000
@@ -110,19 +120,20 @@ class Turn:
         await self.emit("stt.final", payload)
         await self.emit("latency.mark", {"stage": "stt_final", "ms": self._ms()})
         log.info("[%s] heard (%s): %s", self.turn_id, tr.language, tr.text)
-        return await self.respond(tr.text)
+        # The STT engine knows the language better than a script count (Hima tags "मुझे reminder चाहिए" Hinglish).
+        return await self.respond(tr.text, tr.language if tr.language != "unknown" else None)
 
     async def run_text(self, text: str) -> TurnResult:
         await self.emit("turn.start", {"reason": "text"})
         await self.emit("state", {"state": "thinking"})
         return await self.respond(text)
 
-    async def respond(self, user_text: str) -> TurnResult:
+    async def respond(self, user_text: str, language: str | None = None) -> TurnResult:
         self.result.user = user_text
-        user_lang = guess_language(user_text)
+        user_lang = language or guess_language(user_text)
         # Small local models drift into English; a per-request reminder (not stored in history) keeps
         # the reply in the user's language.
-        hint = LANGUAGE_HINTS.get(user_lang)
+        hint = language_hint(user_lang, user_text)
         content = f"{user_text}\n\n({hint})" if hint else user_text
         messages = [*self.messages, {"role": "user", "content": content}]
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
