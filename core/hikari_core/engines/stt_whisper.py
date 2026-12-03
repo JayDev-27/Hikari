@@ -17,7 +17,7 @@ from mlx_whisper.decoding import DecodingOptions, decode
 from mlx_whisper.transcribe import ModelHolder
 
 from ..audio import STT_RATE, resample, split_windows
-from ..text.language import guess_language
+from ..text.language import hima_language
 from . import Transcript
 
 log = logging.getLogger("hikari.stt")
@@ -56,10 +56,10 @@ class WhisperSTT:
         # Whisper hallucinates on near-silence ("Thank you."); drop windows its own no-speech estimate rejects.
         kept = [r for r in results if not (r.no_speech_prob > 0.6 and r.avg_logprob < -0.5)]
         text = " ".join(" ".join(r.text.split()) for r in kept).strip()
-        whisper_lang = kept[0].language if kept else None
-        language = guess_language(text) if text else "unknown"
-        if whisper_lang == "hi" and language == "en":
-            language = "hinglish"
+        # Every kept window's language counts (a long utterance can switch), mapped onto the same rule as Hima-ASR:
+        # any Hindi window makes it hi, or hinglish when Latin words are present.
+        whisper_lang = [{"hi": "hindi", "en": "english"}.get(r.language) for r in kept]
+        language = hima_language(whisper_lang, text) if text else "unknown"
         confidence = round(float(np.exp(np.mean([r.avg_logprob for r in kept]))), 3) if kept else None
         log.debug("whisper %d window(s) lang=%s → %s: %r", len(results), whisper_lang, language, text)
         return Transcript(text=text, language=language, confidence=confidence)

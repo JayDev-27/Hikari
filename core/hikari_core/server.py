@@ -214,7 +214,8 @@ class Hub:
                 await self.broadcast(type_, payload, requester, turn_id)
 
             turn = Turn(self.engines, emit, turn_id, messages,
-                        context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens)
+                        context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
+                        llm_ready=self._prime_task)
             coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
@@ -232,6 +233,9 @@ class Hub:
         if self._prime_task and not self._prime_task.done():
             self._prime_task.cancel()
         self._prime_task = asyncio.create_task(prime(self._system_prompt()))
+        # Priming is best-effort: a failure is logged here, never raised into the turn waiting on it.
+        self._prime_task.add_done_callback(
+            lambda t: t.cancelled() or t.exception() is None or log.debug("prime failed: %s", t.exception()))
 
     def _finished(self, turn: Turn, char_id: str, task: asyncio.Task) -> None:
         if task.cancelled():
