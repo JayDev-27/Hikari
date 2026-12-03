@@ -77,7 +77,7 @@ class HimaSTT:
             m = self._load()
             pieces = [self._piece(m, p) for p in split_windows(audio, STT_RATE, MAX_SECONDS)]
         text = " ".join(t for t, _ in pieces if t)
-        tag_language = next((lang for t, lang in pieces if t and lang), None)
+        tag_language = [lang for t, lang in pieces if t]  # every window's tag: a long utterance can switch language
         language = hima_language(tag_language, text) if text else "unknown"
         log.debug("hima %d window(s) tag=%s → %s: %r", len(pieces), tag_language, language, text)
         return Transcript(text=text, language=language)

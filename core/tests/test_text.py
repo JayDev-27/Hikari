@@ -122,6 +122,17 @@ class TestLanguage:
         assert strip_foreign_words("hi சொல்லi can you remind me at 10") == "hi can you remind me at 10"
         assert strip_foreign_words("it's fine") == "it's fine"
 
+    def test_hima_tags_across_long_utterance_windows(self):
+        """Over 30 s, each window has its own tag: an English window followed by a Hindi one is not English."""
+        from hikari_core.text.language import hima_language
+
+        mixed = "so tell me about the trip कल हम दिल्ली गए थे"
+        assert hima_language(["english", "hindi"], mixed) == "hinglish"
+        assert hima_language(["hindi", "hindi"], "नमस्ते आज मौसम अच्छा है") == "hi"
+        assert hima_language(["english", "english"], "first part second part") == "en"
+        assert hima_language(["english", None], "hello there friend") == "en"
+        assert hima_language([], "") == "unknown"
+
     def test_scripts(self):
         assert guess_language("नमस्ते, कैसे हो?") == "hi"
         assert guess_language("Hello, how are you?") == "en"

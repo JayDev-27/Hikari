@@ -27,11 +27,16 @@ def guess_language(text: str) -> str:
     return "en"
 
 
-def hima_language(tag_language: str | None, text: str) -> str:
-    """Protocol Language from Hima-ASR's own tag (`<hindi …>`, `<english …>`) and the text it wrote."""
-    if tag_language == "hindi":
+def hima_language(tag_language: str | None | list[str | None], text: str) -> str:
+    """Protocol Language from Hima-ASR's own tag(s) (`<hindi …>`, `<english …>`) and the text it wrote.
+
+    A long utterance is decoded in 30 s windows, each with its own tag: pass them all. Any Hindi window makes the
+    whole utterance Hindi, or Hinglish when the combined text also has Latin words (English windows included).
+    """
+    tags = [t for t in (tag_language if isinstance(tag_language, list) else [tag_language]) if t]
+    if "hindi" in tags:
         return "hinglish" if _LATIN.search(text) else "hi"
-    if tag_language == "english":
+    if tags and all(t == "english" for t in tags) and not _DEVANAGARI.search(text):
         return "en"
     return guess_language(text) if text else "unknown"
 
