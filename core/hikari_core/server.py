@@ -235,13 +235,17 @@ class Hub:
         if not p.pushToTalk:
             await self.on_open_mic(client, decode_pcm(p.data, p.encoding), p.sampleRate)
             return
+        carry = None
         if client.detector is not None and client.detector.in_speech:
-            await self.stop_open_mic(client, "switched to push-to-talk")
+            carry = await self.stop_open_mic(client, "switched to push-to-talk")
         if not client.audio and self.turn_task and not self.turn_task.done():
             # Pressing push-to-talk while she's thinking or talking interrupts her.
             await self.cancel_turn(None, None, why="push_to_talk")
         samples = decode_pcm(p.data, p.encoding)
         client.audio_rate = p.sampleRate
+        if carry is not None and not client.audio:
+            # An open-mic sentence was waiting for its continuation: it leads this push-to-talk utterance instead.
+            client.audio.append(resample(carry, STT_RATE, p.sampleRate))
         client.audio.append(samples)
         total = sum(len(a) for a in client.audio)
         while total > MAX_UTTERANCE_S * client.audio_rate and len(client.audio) > 1:
@@ -295,23 +299,27 @@ class Hub:
                 self.turn_vad_audio = audio if ev.reason != "max_length" else None
                 self.turn_capped = ev.reason == "max_length"
 
-    async def stop_open_mic(self, client: Client, why: str) -> None:
+    async def stop_open_mic(self, client: Client, why: str) -> np.ndarray | None:
         """Open-mic streaming stopped mid-utterance (mute, switch to push-to-talk, mic closed): drop the partial
         utterance so it can't be transcribed later, and leave "listening". The app sends no message for this, so the
-        core notices a gap in the stream (open_mic_watchdog) or push-to-talk audio arriving."""
+        core notices a gap in the stream (open_mic_watchdog) or push-to-talk audio arriving.
+
+        A finished sentence waiting to be joined with its continuation (`carry_audio`) is not dropped with it: its
+        reply was cancelled unremembered, so it is the only copy. It is returned for the caller to restore."""
         if client.detector is None:
-            return
+            return None
         async with client.mic_lock:
             had_speech = client.detector.in_speech
             client.detector.reset()
-        client.carry_audio = None
+        carry, client.carry_audio = client.carry_audio, None
         client.utterance_during_playback = False
         if had_speech:
             log.info("open-mic utterance dropped (%s)", why)
         if client.listening_sent:
             client.listening_sent = False
-            if not (self.turn_task and not self.turn_task.done()):
+            if carry is None and not (self.turn_task and not self.turn_task.done()):
                 await self.broadcast("state", {"state": "idle"}, client, None)
+        return carry
 
     async def open_mic_watchdog(self) -> None:
         while True:
@@ -320,7 +328,12 @@ class Hub:
             for client in list(self.clients.values()):
                 if (client.detector is not None and client.detector.in_speech
                         and now - client.last_open_mic_at > OPEN_MIC_GAP_S):
-                    await self.stop_open_mic(client, "open-mic stream stopped")
+                    carry = await self.stop_open_mic(client, "open-mic stream stopped")
+                    if carry is not None:
+                        # The continuation was abandoned: answer the finished sentence whose reply was cancelled.
+                        log.info("continuation abandoned; answering the earlier %.1f s sentence",
+                                 len(carry) / STT_RATE)
+                        await self.start_turn(client, "vad", samples=carry, rate=STT_RATE)
 
     async def end_utterance(self, client: Client) -> None:
         chunks, client.audio = client.audio, []

@@ -296,6 +296,51 @@ def test_cough_while_she_is_thinking_does_not_cancel_her_reply():
     assert len(llm.calls) == 1
 
 
+def _sentence_then_continuation(ws):
+    """A sentence ends (700 ms pause), its reply starts, and the user goes on talking: the reply is cancelled and the
+    sentence is held to be joined with what follows."""
+    seq = stream(ws, np.concatenate([tone(0.8), silence(0.75)]))
+    while ws.receive_json()["type"] != "turn.start":
+        pass
+    _time.sleep(0.05)
+    stream(ws, tone(0.6), seq)  # the continuation starts (qualifies as speech)…
+    frames = []
+    while not any(f["type"] == "tts.end" and f["payload"]["reason"] == "barge_in" for f in frames):
+        frames.append(ws.receive_json())
+    return seq + 100
+
+
+def test_mute_during_a_continuation_answers_the_earlier_sentence():
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        _sentence_then_continuation(ws)
+        _time.sleep(0.9)  # …then the stream stops (mute): the continuation is abandoned
+        frames = until_done(ws)
+    stt = next(f["payload"]["text"] for f in frames if f["type"] == "stt.final")
+    assert 1.0 <= float(stt.split()[1]) < 2.0  # the earlier sentence (~0.8 s + pre-roll + pause), answered
+    assert frames[-2]["payload"] == {"reason": "complete"}
+
+
+def test_push_to_talk_during_a_continuation_keeps_the_earlier_sentence_in_front():
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        _sentence_then_continuation(ws)
+        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": RATE, "encoding": "pcm_s16le",
+                                            "data": encode_pcm16(tone(1.0)), "pushToTalk": True}))
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        frames = []
+        while not any(f["type"] == "stt.final" for f in frames):
+            frames.append(ws.receive_json())
+    stt = next(f["payload"]["text"] for f in frames if f["type"] == "stt.final")
+    assert float(stt.split()[1]) >= 2.0  # earlier sentence (~1.4 s) + the 1 s push-to-talk recording
+
+
 def test_muting_mid_utterance_drops_it_and_leaves_listening():
     """The app stops streaming (mute / switch to push-to-talk) after speech started, without telling the core."""
     client, llm = make_client()
