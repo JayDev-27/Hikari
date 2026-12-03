@@ -59,9 +59,14 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
     joining a cut-off turn, resampling, and the fetch-script pins.
   - Real core with Silero + Smart Turn, fed open-mic WAVs at real-time pace: English, Hindi and Hinglish. The turn
     ended 85–106 ms after the clip's end, and the transcripts were correct.
-  - **Not verified:** a real voice in the app's open-mic mode (`VITE_MIC_MODE=open pnpm dev`). Smart Turn scored
-    almost every cut point of the `say` clips as finished (0.6–0.98), so its accuracy can only be judged on real
-    speech.
+  - **Not verified:** a real voice in the app's open-mic mode (`VITE_MIC_MODE=open pnpm dev`).
+  - **Smart Turn preprocessing corrected** (Codex review). Audio under 8 s was padded at the end, while Smart Turn's
+    reference pads at the start, so the latest audio ends the window. With that, almost every cut point of the `say`
+    clips scored as finished (0.6–0.98).
+  - With the reference padding, complete English and Hindi clips score 0.91–0.99, and most mid-sentence cuts score
+    0.01–0.41.
+  - The complete Hinglish clip scores 0.11, so it waits for the 1.5 s forced end. These are synthetic voices; real
+    speech decides.
 - **Found: Ollama's prompt cache misses often with `qwen3.5:4b`.** A production-sized prompt (persona plus 12
   exchanges, ~1,450 tokens) takes 75–210 ms to process on a cache hit, and **2.5–5.6 s on a miss**.
   - Misses happened in about half the turns, even for an identical prompt. With an 880-token prompt (no history),

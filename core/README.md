@@ -117,8 +117,10 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
   - **Pauses mid-sentence:** if the user goes on talking while she's still thinking, the early reply is dropped
     without being remembered, and its audio is joined to the rest of the sentence. Only a turn that ended on a pause
     is joined. A text turn, or a turn cut off by the 60 s cap, never is, and joined audio is capped at 60 s.
-  - **Not tested with a real voice yet.** Smart Turn scores almost every point of the `say` test clips as finished,
-    so it needs testing with a person in the app.
+  - **Not tested with a real voice yet.** With Smart Turn's own preprocessing (8 s window, silence padded at the
+    start), the `say` test clips score 0.91–0.99 when complete and mostly 0.01–0.41 when cut mid-sentence. The
+    complete Hinglish clip scored 0.11, though, so it would wait for the 1.5 s forced end. It needs testing with a
+    person in the app.
 - **Not implemented yet:**
   - `memory.query` returns an empty result, and `memory.upsert` / `memory.delete` return
     `error memory.*_failed` (M5);

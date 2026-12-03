@@ -29,6 +29,18 @@ def run(detector: TurnDetector, audio: np.ndarray, chunk: int = 320) -> list:
     return events
 
 
+def test_smart_turn_input_is_left_padded_like_the_reference():
+    from hikari_core.turns import last_seconds
+
+    short = tone(2.0)
+    x = last_seconds(short, 8)
+    assert len(x) == 8 * RATE
+    assert not x[: 6 * RATE].any()  # silence first…
+    assert np.array_equal(x[-2 * RATE :], short)  # …and the utterance ends the window
+    long = np.arange(10 * RATE, dtype=np.float32)
+    assert np.array_equal(last_seconds(long, 8), long[-8 * RATE :])  # longer: keep the most recent 8 s
+
+
 class TestDetector:
     def test_silence_only_endpoint(self):
         d = TurnDetector(vad=EnergyVAD())

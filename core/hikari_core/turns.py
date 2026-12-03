@@ -82,6 +82,17 @@ class EnergyVAD:
         return min(1.0, rms / (2 * self.threshold))
 
 
+def last_seconds(audio: np.ndarray, seconds: float) -> np.ndarray:
+    """Exactly `seconds` of audio, ending with the most recent sample: longer clips keep their end, and shorter ones
+    are zero-padded at the *start*. This is Smart Turn's own preprocessing (`truncate_audio_to_last_n_seconds` in
+    pipecat-ai/smart-turn); the feature extractor would otherwise pad at the end and move the speech out of place."""
+    n = int(seconds * RATE)
+    audio = np.asarray(audio, dtype=np.float32)
+    if len(audio) >= n:
+        return audio[-n:]
+    return np.concatenate([np.zeros(n - len(audio), np.float32), audio])
+
+
 class SmartTurn:
     """Probability (0..1) that the speaker has finished their turn, from the last ≤ 8 s of audio."""
 
@@ -94,7 +105,7 @@ class SmartTurn:
         self.features = WhisperFeatureExtractor(chunk_length=self.SECONDS)
 
     def __call__(self, audio: np.ndarray) -> float:
-        audio = audio[-self.SECONDS * RATE:]
+        audio = last_seconds(audio, self.SECONDS)
         f = self.features(audio, sampling_rate=RATE, return_tensors="np", padding="max_length",
                           max_length=self.SECONDS * RATE, truncation=True, do_normalize=True)
         x = f.input_features.astype(np.float32)
