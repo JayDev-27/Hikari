@@ -341,6 +341,37 @@ def test_push_to_talk_during_a_continuation_keeps_the_earlier_sentence_in_front(
     assert float(stt.split()[1]) >= 2.0  # earlier sentence (~1.4 s) + the 1 s push-to-talk recording
 
 
+def test_a_fragment_before_a_mute_cannot_combine_with_sound_after_it():
+    client, llm = make_client()
+    hub = client.app.state.hub
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        stream(ws, tone(0.07))  # two frames of sound, then the stream stops (mute)
+        _time.sleep(0.9)
+        det = next(iter(hub.clients.values())).detector
+        assert det.idle  # the watchdog cleared the sub-threshold candidate and leftover audio
+        stream(ws, np.concatenate([tone(0.2), silence(1.0)]), 50)  # 200 ms after unmuting: still only a blip
+        ws.send_json(env("memory.query", {}, id="probe"))
+        assert ws.receive_json()["replyTo"] == "probe"  # no listening, no turn
+    assert llm.calls == []
+
+
+def test_disconnect_during_a_continuation_still_answers_the_held_sentence():
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client:
+        with client.websocket_connect("/ws") as ws:
+            hello(ws)
+            _sentence_then_continuation(ws)  # sentence held, its reply cancelled unremembered
+        # the app's socket closes here
+        deadline = _time.monotonic() + 5
+        while _time.monotonic() < deadline and not llm.calls[1:]:
+            _time.sleep(0.05)
+    assert len(llm.calls) >= 2  # the held sentence got its own reply after the disconnect
+    assert llm.calls[-1][-1]["content"].startswith("(mock) 1.")
+
+
 def test_muting_mid_utterance_drops_it_and_leaves_listening():
     """The app stops streaming (mute / switch to push-to-talk) after speech started, without telling the core."""
     client, llm = make_client()

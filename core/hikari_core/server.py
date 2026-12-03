@@ -310,7 +310,7 @@ class Hub:
             return None
         async with client.mic_lock:
             had_speech = client.detector.in_speech
-            client.detector.reset()
+            client.detector.clear()  # including sub-threshold frames and the partial frame from before the gap
         carry, client.carry_audio = client.carry_audio, None
         client.utterance_during_playback = False
         if had_speech:
@@ -326,14 +326,19 @@ class Hub:
             await asyncio.sleep(OPEN_MIC_GAP_S / 2)
             now = time.monotonic()
             for client in list(self.clients.values()):
-                if (client.detector is not None and client.detector.in_speech
-                        and now - client.last_open_mic_at > OPEN_MIC_GAP_S):
-                    carry = await self.stop_open_mic(client, "open-mic stream stopped")
-                    if carry is not None:
-                        # The continuation was abandoned: answer the finished sentence whose reply was cancelled.
-                        log.info("continuation abandoned; answering the earlier %.1f s sentence",
-                                 len(carry) / STT_RATE)
-                        await self.start_turn(client, "vad", samples=carry, rate=STT_RATE)
+                # Any leftover state counts, not only confirmed speech: a frame or two from before a mute must not
+                # combine with sound that comes after it.
+                if (client.detector is not None and now - client.last_open_mic_at > OPEN_MIC_GAP_S
+                        and (not client.detector.idle or client.carry_audio is not None)):
+                    await self.close_open_mic(client, "open-mic stream stopped")
+
+    async def close_open_mic(self, client: Client, why: str) -> None:
+        """The open-mic stream ended (gap, disconnect): clear the detector, and answer a held sentence whose
+        continuation never came, since its reply was cancelled unremembered."""
+        carry = await self.stop_open_mic(client, why)
+        if carry is not None:
+            log.info("continuation abandoned (%s); answering the earlier %.1f s sentence", why, len(carry) / STT_RATE)
+            await self.start_turn(client, "vad", samples=carry, rate=STT_RATE)
 
     async def end_utterance(self, client: Client) -> None:
         chunks, client.audio = client.audio, []
@@ -508,5 +513,10 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         finally:
             hub.clients.pop(ws, None)
             log.info("%s disconnected", client.role)
+            if client.detector is not None:
+                # A sentence held for its continuation would otherwise vanish with the client (its reply was
+                # cancelled unremembered): answer it, so it at least reaches the history and any other app window.
+                with contextlib.suppress(Exception):
+                    await hub.close_open_mic(client, "disconnected")
 
     return app

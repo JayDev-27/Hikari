@@ -156,6 +156,17 @@ class TurnDetector:
         if reset:
             reset()
 
+    def clear(self) -> None:
+        """reset(), plus the not-yet-processed partial frame: for when the stream itself stopped (mute, mode switch,
+        disconnect), so nothing from before the gap can combine with sound after it."""
+        self.reset()
+        self._buf = np.zeros(0, np.float32)
+
+    @property
+    def idle(self) -> bool:
+        """No speech candidate, utterance or leftover audio of any size."""
+        return not (self._in_speech or self._run_ms or self._pre or len(self._buf))
+
     @property
     def in_speech(self) -> bool:
         return self._in_speech
