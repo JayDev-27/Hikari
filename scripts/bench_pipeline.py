@@ -112,7 +112,8 @@ def rolling_history(history: list[dict[str, str]], n: int, cap: int) -> list[dic
     return [*history, *new][-2 * cap:]
 
 
-async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list) -> dict:
+async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list,
+                   context_budget: int | None = None) -> dict:
     events: list[tuple[float, str, dict]] = []
     t0 = time.monotonic()
 
@@ -122,7 +123,8 @@ async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audi
     for t in (stt_t, tts_t):
         if t:
             t.t0, t.calls = t0, []
-    turn = Turn(engines, emit, "bench", messages)
+    # The same context budget Hub.start_turn gives a turn, so history is trimmed exactly as in the app.
+    turn = Turn(engines, emit, "bench", messages, context_budget=context_budget)
     turn.t0 = t0
     if audio is not None:
         await turn.run_audio(audio[0], audio[1], "push_to_talk")
@@ -207,6 +209,7 @@ async def main() -> int:
     # conversation each new exchange pushes out the oldest. Only the system prompt stays a fixed prefix, and no call
     # replays an earlier prompt, including the unmeasured warm-up pass below.
     system_msg, rolling = messages[:1], list(messages[1:])
+    budget = cfg.llm_num_ctx - cfg.llm_max_tokens  # as Hub.start_turn passes it
     call_no = 0
 
     def with_fresh_exchange() -> list[dict[str, str]]:
@@ -219,10 +222,10 @@ async def main() -> int:
 
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
-        await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange())
+        await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange(), budget)
     for i in range(ours.runs):
         for case, audio in cases:
-            r = await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange())
+            r = await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange(), budget)
             r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)

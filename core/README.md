@@ -64,7 +64,7 @@ Each flag can also be set with an environment variable.
 | Flag | Env | Default |
 |---|---|---|
 | `--port` | `HIKARI_PORT` | `8765` |
-| `--stt` | `HIKARI_STT` | `hima`: Hima-ASR, ~0.15 s, 11 Indic languages + English, Hindi words in Devanagari with English kept in Latin. `whisper`: mlx-whisper, ~1.4 s, any language. `hima` falls back to Whisper if `mlx-lm` is missing |
+| `--stt` | `HIKARI_STT` | `hima`: Hima-ASR, ~0.15 s, 11 Indic languages + English, Hindi words in Devanagari with English kept in Latin. `whisper`: mlx-whisper, ~1.4 s, any language. `hima` falls back to Whisper if `mlx-lm` is missing. Without `--stt`, a Whisper `--stt-model` (or an older `HIKARI_STT_MODEL`) selects `whisper` |
 | `--stt-model` | `HIKARI_STT_MODEL` | the chosen engine's repo: `Prahaladha/hima-asr-mlx-4bit` (pinned revision) or `mlx-community/whisper-large-v3-turbo-q4` |
 | `--voice-en` / `--voice-hi` | `HIKARI_VOICE_EN` / `HIKARI_VOICE_HI` | `af_heart` / `hf_alpha` ([Kokoro voices](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)) |
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |

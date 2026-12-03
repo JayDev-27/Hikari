@@ -59,6 +59,12 @@ class Config:
         }
 
 
+def stt_engine_for(model: str | None) -> str:
+    """The STT engine when only a model is given. Before Hima-ASR became the default, HIKARI_STT_MODEL always named a
+    Whisper repo; such an override keeps working on Whisper instead of being handed to Hima-ASR."""
+    return "whisper" if model and "whisper" in model.lower() else Config.stt
+
+
 def from_env_and_args(argv: list[str] | None = None) -> Config:
     env = os.environ
     p = argparse.ArgumentParser(prog="hikari-core", description="Hikari core: ws://127.0.0.1:<port>/ws")
@@ -66,8 +72,9 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     p.add_argument("--engines", choices=["auto", "mock", "say"], default=env.get("HIKARI_ENGINES", "auto"),
                    help="auto: STT + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
                         "mock: no models at all (tests/CI)")
-    p.add_argument("--stt", choices=["hima", "whisper"], default=env.get("HIKARI_STT", Config.stt),
-                   help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language)")
+    p.add_argument("--stt", choices=["hima", "whisper"], default=env.get("HIKARI_STT"),
+                   help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language). "
+                        "Default: hima, or whisper when --stt-model names a Whisper model")
     p.add_argument("--stt-model", default=env.get("HIKARI_STT_MODEL"),
                    help="model repo for the chosen --stt engine (default: Prahaladha/hima-asr-mlx-4bit or "
                         "mlx-community/whisper-large-v3-turbo-q4)")
@@ -88,7 +95,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     return Config(
         port=a.port,
         engines=a.engines,
-        stt=a.stt,
+        stt=a.stt or stt_engine_for(a.stt_model),
         stt_model=a.stt_model,
         llm_provider=a.llm_provider,
         llm_model=a.llm_model,

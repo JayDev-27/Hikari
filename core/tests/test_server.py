@@ -412,6 +412,20 @@ def test_stt_language_drives_the_reply_hint():
     assert "romanised Hindi" in typed
 
 
+def test_legacy_whisper_model_override_keeps_whisper(monkeypatch):
+    """Before Hima-ASR, HIKARI_STT_MODEL always named a Whisper repo; it must not be handed to Hima-ASR."""
+    from hikari_core.config import from_env_and_args
+
+    monkeypatch.delenv("HIKARI_STT", raising=False)
+    monkeypatch.setenv("HIKARI_STT_MODEL", "mlx-community/whisper-large-v3-turbo")
+    cfg = from_env_and_args([])
+    assert cfg.stt == "whisper" and cfg.stt_model == "mlx-community/whisper-large-v3-turbo"
+    monkeypatch.delenv("HIKARI_STT_MODEL")
+    assert from_env_and_args([]).stt == "hima"  # nothing set: Hima-ASR
+    assert from_env_and_args(["--stt-model", "Prahaladha/hima-asr-mlx-8bit"]).stt == "hima"
+    assert from_env_and_args(["--stt", "hima", "--stt-model", "x/whisper-y"]).stt == "hima"  # explicit wins
+
+
 def test_stt_flag_selects_engine_and_falls_back(monkeypatch):
     """--stt hima falls back to Whisper when Hima can't be imported; with neither, voice turns report an error."""
     import builtins
