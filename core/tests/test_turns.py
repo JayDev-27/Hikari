@@ -352,6 +352,27 @@ def test_text_turn_after_a_voice_turn_never_joins_old_audio():
     assert float(stt.split()[1]) < 2.0  # only the new speech (~0.6 s + pre-roll + silence), not the old 2 s turn
 
 
+def test_capped_segment_is_not_cancelled_when_speech_continues():
+    """Uninterrupted speech past the cap: the first segment's turn must be answered or remembered, never dropped."""
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    hub = client.app.state.hub
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        hub.make_detector = lambda: TurnDetector(vad=EnergyVAD(), max_s=2)  # a short cap keeps the test fast
+        stream(ws, np.concatenate([tone(4.5), silence(1.0)]))  # segment 1 hits the cap; speech goes on
+        seen = []
+        while sum(f["type"] == "tts.end" and f["payload"]["reason"] == "complete" for f in seen) < 1:
+            seen.append(ws.receive_json())
+        ws.send_json(env("text.in", {"text": "echo: done"}))  # settle, then inspect history
+        until_done(ws)
+    # Without the fix, each capped segment was cancelled unremembered when speech went on, and only the final
+    # short segment (~1 s) reached history. Now the capped ~2 s segments are answered or remembered.
+    users = [m["content"] for m in llm.calls[-1] if m["role"] == "user"]
+    assert any(u.startswith("(mock) 2.") for u in users)
+
+
 def test_max_length_turns_are_not_joined():
     from tests.test_server import SlowTTS
 

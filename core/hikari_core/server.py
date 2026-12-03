@@ -100,6 +100,7 @@ class Hub:
         self._prime_task: asyncio.Task | None = None
         # Audio of the running turn when it came from an open-mic pause (joined to what follows if the user goes on).
         self.turn_vad_audio: np.ndarray | None = None
+        self.turn_capped = False  # the running turn was cut by the 60 s cap (the user may still be talking)
         # When her voice is audible in the app, mirrored from its playback queue (audio/playback.ts):
         # - `sched_until` follows the app's scheduling cursor. A chunk that arrives before the cursor is appended
         #   gaplessly; one that arrives after it starts a new run, scheduled 30 ms ahead (PLAYBACK_LEAD_S).
@@ -263,12 +264,15 @@ class Hub:
                 client.utterance_during_playback = self.playing(at=time.monotonic() - ev.onset_ago_ms / 1000)
                 if client.utterance_during_playback:
                     continue  # maybe her own voice; the app's barge_in (if any) decides
-                if self.turn_task and not self.turn_task.done():
+                capped = self.turn_capped and self.turn_requester is client
+                if self.turn_task and not self.turn_task.done() and not capped:
                     # She was still thinking (no audio yet) and the user went on talking: their turn wasn't over.
                     # Drop the early reply without remembering it, and keep what they said so far for the next turn.
                     if self.turn_requester is client and self.turn_vad_audio is not None:
                         client.carry_audio = self.turn_vad_audio
                     await self.cancel_turn(None, None, why="user kept talking", remember=False, stop_audio=True)
+                # A turn cut by the 60 s cap is left running: the user simply kept talking. It completes, or the next
+                # segment's turn replaces it the normal way (remembered), so the first minute is never lost.
                 await self.broadcast("state", {"state": "listening"}, client, None)
                 client.listening_sent = True
             elif ev.kind == "turn_end":
@@ -289,6 +293,7 @@ class Hub:
                 # Joinable if the user turns out not to be done: only a pause ended this turn. A turn cut by the
                 # length cap is not joined (the user simply kept talking for over a minute).
                 self.turn_vad_audio = audio if ev.reason != "max_length" else None
+                self.turn_capped = ev.reason == "max_length"
 
     async def stop_open_mic(self, client: Client, why: str) -> None:
         """Open-mic streaming stopped mid-utterance (mute, switch to push-to-talk, mic closed): drop the partial
@@ -339,6 +344,7 @@ class Hub:
             self._stop_playback()
             self.last_reply = None
             self.turn_vad_audio = None  # set again by on_open_mic for a joinable open-mic turn
+            self.turn_capped = False
             self.turn_no += 1
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             char = self.character
