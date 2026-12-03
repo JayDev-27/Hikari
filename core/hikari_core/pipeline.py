@@ -27,6 +27,7 @@ from .text.tags import Cue, TagParser
 log = logging.getLogger("hikari.turn")
 
 Emit = Callable[..., Awaitable[None]]
+PRIME_WAIT_S = 10.0  # longest a turn waits for the character's prompt priming (a full cache miss takes ~6 s)
 LANGUAGE_HINTS = {
     "hi": "Reply in Hindi, in Devanagari script.",
     # Typed Hinglish is romanised: answer in kind.
@@ -86,12 +87,13 @@ def _gesture_at_ms(phonemes: list[dict], duration_ms: float, ratio: float) -> fl
 
 class Turn:
     def __init__(self, engines: Engines, emit: Emit, turn_id: str, messages: list[dict[str, str]],
-                 context_budget: int | None = None) -> None:
+                 context_budget: int | None = None, llm_ready: asyncio.Future | None = None) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
         self.turn_id = turn_id
         self.messages = messages  # system + history; the user message is appended here
         self.context_budget = context_budget  # prompt tokens allowed; the oldest history is dropped to fit
+        self.llm_ready = llm_ready  # the prompt-priming task to wait for before the LLM request (STT runs meanwhile)
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -164,6 +166,11 @@ class Turn:
                     for s in splitter.feed(piece):
                         await sentences.put(s)
 
+            if self.llm_ready is not None and not self.llm_ready.done():
+                # The character's system prompt is still being primed into the LLM's cache: let that finish rather
+                # than send a second, competing request that would pay for the whole prompt anyway. asyncio.wait
+                # neither raises if priming fails or is replaced nor cancels it; it gives up after PRIME_WAIT_S.
+                await asyncio.wait({self.llm_ready}, timeout=PRIME_WAIT_S)
             try:
                 async for delta in self.engines.llm.stream(messages):
                     if first:

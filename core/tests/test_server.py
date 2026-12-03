@@ -233,6 +233,46 @@ def test_character_switch_cancels_running_turn():
     assert "You are Mao" in llm.calls[-1][0]["content"]
 
 
+def test_first_turn_after_character_switch_waits_for_priming():
+    """text.in right after character.select: the turn's LLM request starts only after priming finished."""
+    import asyncio
+
+    order: list[str] = []
+
+    class SlowPrimeLLM(RecordingLLM):
+        async def prime(self, system: str) -> None:
+            order.append("prime start")
+            await asyncio.sleep(0.3)
+            order.append("prime done")
+
+        async def stream(self, messages):
+            order.append("turn request")
+            async for d in super().stream(messages):
+                yield d
+
+    client, _ = make_client(llm=SlowPrimeLLM())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": "# Mao"}))
+        ws.send_json(env("text.in", {"text": "echo: hi"}))
+        until_done(ws)
+    assert order == ["prime start", "prime done", "turn request"]
+
+
+def test_a_failing_prime_never_blocks_or_breaks_the_turn():
+    class BrokenPrimeLLM(RecordingLLM):
+        async def prime(self, system: str) -> None:
+            raise RuntimeError("ollama down")
+
+    client, llm = make_client(llm=BrokenPrimeLLM())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": "# Mao"}))
+        ws.send_json(env("text.in", {"text": "echo: still works"}))
+        frames = until_done(ws)
+    assert frames[-2]["payload"] == {"reason": "complete"} and len(llm.calls) == 1
+
+
 def test_character_select_primes_the_llm_prompt_cache():
     class PrimingLLM(RecordingLLM):
         def __init__(self):
