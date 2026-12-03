@@ -107,6 +107,7 @@ class TurnEvent:
     audio: np.ndarray | None = None  # turn_end: the utterance (with pre-roll), 16 kHz
     reason: str = ""  # turn_end: "complete" (Smart Turn) | "silence" (forced) | "max_length"
     silence_ms: float = 0.0  # turn_end: silence since the last speech (time already passed since end of speech)
+    onset_ago_ms: float = 0.0  # speech_start: how long ago the sound actually began (it is announced 250 ms later)
 
 
 @dataclass
@@ -132,10 +133,12 @@ class TurnDetector:
     _silence_ms: float = 0.0
     _checked: bool = False
     _announced: bool = False  # speech_start has been reported for the current utterance
+    _since_onset_ms: float = 0.0  # audio fed since the utterance's first speech frame
 
     def reset(self) -> None:
         self._pre, self._utt = [], []
         self._in_speech, self._checked, self._announced = False, False, False
+        self._since_onset_ms = 0.0
         self._speech_ms = self._run_ms = self._silence_ms = 0.0
         reset = getattr(self.vad, "reset", None)
         if reset:
@@ -165,10 +168,12 @@ class TurnDetector:
             if self._run_ms >= self.start_ms:
                 self._in_speech, self._utt, self._pre = True, list(self._pre), []
                 self._speech_ms, self._silence_ms, self._checked = self._run_ms, 0.0, False
+                self._since_onset_ms = self._run_ms
                 return self._announce()
             return None
 
         self._utt.append(frame)
+        self._since_onset_ms += FRAME_MS
         if speech:
             self._speech_ms += FRAME_MS
             self._silence_ms, self._checked = 0.0, False
@@ -199,7 +204,7 @@ class TurnDetector:
         not cancel her reply or show her listening, because it is dropped and never ends in a turn_end."""
         if self._speech_ms >= self.min_speech_ms:
             self._announced = True
-            return TurnEvent("speech_start")
+            return TurnEvent("speech_start", onset_ago_ms=self._since_onset_ms)
         return None
 
     def _end(self, reason: str) -> TurnEvent | None:

@@ -114,10 +114,13 @@ class Hub:
         self.make_detector: Callable[[], TurnDetector] | None = None
         self._detector_lock = asyncio.Lock()
 
-    def playing(self) -> bool:
+    def playing(self, at: float | None = None) -> bool:
+        """Was her voice audible at monotonic time `at` (default: now)? Runs that ended over 10 s ago are forgotten,
+        so a past moment (a speech onset, announced 250 ms after the fact) can still be checked."""
         now = time.monotonic()
-        self.audible = [run for run in self.audible if run[1] > now]
-        return any(start <= now for start, _ in self.audible)
+        at = now if at is None else at
+        self.audible = [run for run in self.audible if run[1] > now - 10]
+        return any(start <= at < end for start, end in self.audible)
 
     def _queue_playback(self, duration_s: float) -> None:
         now = time.monotonic()
@@ -182,7 +185,7 @@ class Hub:
                 await self.on_hello(client, p)
             case "character.select":
                 # A reply still being generated belongs to the old persona: don't let it play on the new avatar.
-                await self.cancel_turn(None, None, why="character switch")
+                await self.cancel_turn(None, None, why="character switch", stop_audio=True)
                 self.character = Character(p.id, p.displayName, p.persona,
                                            p.defaultLanguage.root if p.defaultLanguage else None)
                 log.info("character: %s (%s), persona %d chars", p.displayName, p.id, len(p.persona))
@@ -255,7 +258,9 @@ class Hub:
             events = await asyncio.to_thread(client.detector.feed, samples)
         for ev in events:
             if ev.kind == "speech_start":
-                client.utterance_during_playback = self.playing()
+                # Judged at the moment the sound began, not when it qualified as speech 250 ms later: a short reply
+                # started just before her voice became audible is the user's, even if she was audible by then.
+                client.utterance_during_playback = self.playing(at=time.monotonic() - ev.onset_ago_ms / 1000)
                 if client.utterance_during_playback:
                     continue  # maybe her own voice; the app's barge_in (if any) decides
                 if self.turn_task and not self.turn_task.done():
@@ -263,7 +268,7 @@ class Hub:
                     # Drop the early reply without remembering it, and keep what they said so far for the next turn.
                     if self.turn_requester is client and self.turn_vad_audio is not None:
                         client.carry_audio = self.turn_vad_audio
-                    await self.cancel_turn(None, None, why="user kept talking", remember=False)
+                    await self.cancel_turn(None, None, why="user kept talking", remember=False, stop_audio=True)
                 await self.broadcast("state", {"state": "listening"}, client, None)
                 client.listening_sent = True
             elif ev.kind == "turn_end":
@@ -398,19 +403,23 @@ class Hub:
         log.info("[%s] interrupted during playback; history trimmed to what was heard", turn.turn_id)
 
     async def cancel_turn(self, played_until_seq: int | None, played_ms: float | None, why: str,
-                          remember: bool = True) -> None:
-        """remember=False: the user's words go into the next turn instead (they kept talking)."""
+                          remember: bool = True, stop_audio: bool = False) -> None:
+        """remember=False: the user's words go into the next turn instead (they kept talking).
+        stop_audio=True: tell the app to stop audio it has already queued. The app stops on its own for a UI
+        barge-in, and its queue is reset by the next `turn.start`, but nothing else would stop it before then."""
         task, turn, requester = self.turn_task, self.turn, self.turn_requester
         if not task or task.done() or not turn:
             return
         log.info("[%s] interrupted (%s)", turn.turn_id, why)
-        self._stop_playback()  # the app stops her audio on barge-in / a new turn
+        self._stop_playback()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
         if remember and turn.result.user is not None:
             self._remember(self.turn_char_id, turn.result.user,
                            heard_text(turn.result.spoken, played_until_seq, played_ms))
+        if stop_audio and turn.result.spoken:  # chunks were sent, so the app may be playing or about to
+            await self.broadcast("barge_in", {"source": "core"}, requester, turn.turn_id)
         await self.broadcast("tts.end", {"reason": "barge_in"}, requester, turn.turn_id)
 
     # ---------- lifecycle ----------

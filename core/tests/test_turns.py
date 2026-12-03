@@ -131,7 +131,9 @@ def test_speech_during_playback_without_barge_in_is_ignored():
         hello(ws)
         ws.send_json(env("text.in", {"text": "hi"}))  # her reply: several seconds of audio queued in the app
         until_done(ws)
-        _time.sleep(0.25)  # her voice becomes audible after the 30 ms lead + 160 ms output latency
+        # Her voice is audible after the 30 ms lead + 160 ms output latency. The test streams faster than real time,
+        # so the onset the core computes lies ~250 ms before "now": wait until that is well inside her playback.
+        _time.sleep(0.6)
         stream(ws, np.concatenate([tone(1.0), silence(1.0)]))  # her voice leaking back into the mic
         ws.send_json(env("memory.query", {}, id="probe"))
         assert ws.receive_json()["replyTo"] == "probe"  # no turn frames were sent before the probe reply
@@ -191,6 +193,54 @@ def test_turn_models_load_lazily_not_before_the_server_starts():
 
     hub = Hub(Config(engines="auto"), Engines(MockSTT(), MockLLM(), MockTTS()))
     assert hub.make_detector is None  # nothing loaded or downloaded in the constructor
+
+
+def test_speech_start_reports_when_the_sound_began():
+    d = TurnDetector(vad=EnergyVAD())
+    events = []
+    for i in range(0, RATE, 320):  # one second of speech, 20 ms at a time
+        events += d.feed(tone(1.0)[i : i + 320])
+        if events:
+            break
+    (ev,) = events
+    assert ev.kind == "speech_start"
+    assert 250 <= ev.onset_ago_ms <= 300  # announced after the 250 ms minimum, about that long after onset
+
+
+def test_echo_is_judged_at_speech_onset_not_at_announcement():
+    """User speaks just before her voice becomes audible; by the time it qualifies (250 ms later) she is audible."""
+    from hikari_core.config import Config
+    from hikari_core.engines import Engines
+    from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+    from hikari_core.server import Hub
+
+    hub = Hub(Config(engines="mock", output_latency_ms=160), Engines(MockSTT(), MockLLM(), MockTTS()))
+    t0 = _time.monotonic()
+    hub._queue_playback(1.0)  # audible from t0 + 0.19 s
+    assert not hub.playing(at=t0 + 0.05)  # onset before she was audible: the user's
+    assert hub.playing(at=t0 + 0.3)  # inside her audible run
+    assert not hub.playing(at=t0 + 1.3)  # after her audible tail
+
+
+def test_cancelling_after_audio_was_sent_tells_the_app_to_stop_it():
+    """User goes on talking after her first chunk was sent, but before her voice is audible (inside the lead and
+    output latency): the core cancels the reply and must stop the app's queued audio itself."""
+    from tests.test_server import SlowTTS
+
+    client, llm = make_client(tts=SlowTTS())
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        stream(ws, np.concatenate([tone(0.6), silence(0.75)]))  # a turn ends on a pause…
+        while ws.receive_json()["type"] != "tts.chunk":  # …and her first chunk is sent
+            pass
+        stream(ws, np.concatenate([tone(1.0), silence(1.0)]), 200)  # the user goes on at once
+        frames = []
+        while not any(f["type"] == "tts.end" for f in frames):
+            frames.append(ws.receive_json())
+    kinds = [f["type"] for f in frames]
+    assert "barge_in" in kinds and kinds.index("barge_in") < kinds.index("tts.end")
+    barge = next(f for f in frames if f["type"] == "barge_in")
+    assert barge["payload"] == {"source": "core"}
 
 
 def test_cough_while_she_is_thinking_does_not_cancel_her_reply():
