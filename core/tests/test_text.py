@@ -70,7 +70,9 @@ class TestSentences:
 
     def test_eager_never_cuts_inside_numbers(self):
         assert split_stream("That will be 10,000 rupees only. Ok.", eager=True) == [
-            "That will be 10,000 rupees only.", "Ok."]
+            "That will be 10,000 rupees only.",
+            "Ok.",
+        ]
 
 
 class TestTags:
@@ -90,8 +92,13 @@ class TestTags:
 
     def test_stream_split_across_tokens(self):
         out = parse_stream("[joy] Hi! <wave> Kaise ho? [teasing:0.8]")
-        assert out == [Cue("emotion", "joy"), " Hi! ", Cue("gesture", "wave"), " Kaise ho? ",
-                       Cue("emotion", "teasing", 0.8)]
+        assert out == [
+            Cue("emotion", "joy"),
+            " Hi! ",
+            Cue("gesture", "wave"),
+            " Kaise ho? ",
+            Cue("emotion", "teasing", 0.8),
+        ]
 
     def test_unknown_tags_and_actions_removed(self):
         assert parse_stream("Hello <twirls hair> *smiles* there [sighs]!") == ["Hello   there !"]

@@ -72,8 +72,14 @@ def leading_silence_ms(samples: np.ndarray, rate: int, threshold: float = 0.01) 
     return (loud[0] if len(loud) else len(samples)) / rate * 1000
 
 
-def trim_silence(samples: np.ndarray, rate: int, phonemes: list[dict], keep_lead_ms: float = 30,
-                 keep_tail_ms: float = 120, threshold: float = 0.01) -> tuple[np.ndarray, list[dict]]:
+def trim_silence(
+    samples: np.ndarray,
+    rate: int,
+    phonemes: list[dict],
+    keep_lead_ms: float = 30,
+    keep_tail_ms: float = 120,
+    threshold: float = 0.01,
+) -> tuple[np.ndarray, list[dict]]:
     """Cut long leading/trailing silence from a TTS chunk and shift its phoneme timings to match.
 
     Kokoro pads each chunk with ~0.3 s of silence at the start; trimming it makes the first sound reach the user

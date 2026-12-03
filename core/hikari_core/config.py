@@ -14,8 +14,11 @@ PROVIDERS: dict[str, dict[str, str]] = {
     "ollama": {"base_url": "http://127.0.0.1:11434", "model": "qwen3.5:4b", "api": "ollama"},
     "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "api": "openai"},
     "cerebras": {"base_url": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b", "api": "openai"},
-    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "model": "meta-llama/llama-3.3-70b-instruct:free",
-                   "api": "openai"},
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "api": "openai",
+    },
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "api": "openai"},
 }
 
@@ -69,27 +72,48 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     env = os.environ
     p = argparse.ArgumentParser(prog="hikari-core", description="Hikari core: ws://127.0.0.1:<port>/ws")
     p.add_argument("--port", type=int, default=int(env.get("HIKARI_PORT", DEFAULT_PORT)))
-    p.add_argument("--engines", choices=["auto", "mock", "say"], default=env.get("HIKARI_ENGINES", "auto"),
-                   help="auto: STT + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
-                        "mock: no models at all (tests/CI)")
-    p.add_argument("--stt", choices=["hima", "whisper"], default=env.get("HIKARI_STT"),
-                   help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language). "
-                        "Default: hima, or whisper when --stt-model names a Whisper model")
-    p.add_argument("--stt-model", default=env.get("HIKARI_STT_MODEL"),
-                   help="model repo for the chosen --stt engine (default: Prahaladha/hima-asr-mlx-4bit or "
-                        "mlx-community/whisper-large-v3-turbo-q4)")
-    p.add_argument("--llm-provider", default=env.get("HIKARI_LLM_PROVIDER", Config.llm_provider),
-                   help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url")
+    p.add_argument(
+        "--engines",
+        choices=["auto", "mock", "say"],
+        default=env.get("HIKARI_ENGINES", "auto"),
+        help="auto: STT + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
+        "mock: no models at all (tests/CI)",
+    )
+    p.add_argument(
+        "--stt",
+        choices=["hima", "whisper"],
+        default=env.get("HIKARI_STT"),
+        help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language). "
+        "Default: hima, or whisper when --stt-model names a Whisper model",
+    )
+    p.add_argument(
+        "--stt-model",
+        default=env.get("HIKARI_STT_MODEL"),
+        help="model repo for the chosen --stt engine (default: Prahaladha/hima-asr-mlx-4bit or "
+        "mlx-community/whisper-large-v3-turbo-q4)",
+    )
+    p.add_argument(
+        "--llm-provider",
+        default=env.get("HIKARI_LLM_PROVIDER", Config.llm_provider),
+        help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url",
+    )
     p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
     p.add_argument("--llm-base-url", default=env.get("HIKARI_LLM_BASE_URL"))
-    p.add_argument("--llm-num-ctx", type=int, default=int(env.get("HIKARI_LLM_NUM_CTX", Config.llm_num_ctx)),
-                   help="context size in tokens; the oldest history is dropped to fit it (default 8192)")
+    p.add_argument(
+        "--llm-num-ctx",
+        type=int,
+        default=int(env.get("HIKARI_LLM_NUM_CTX", Config.llm_num_ctx)),
+        help="context size in tokens; the oldest history is dropped to fit it (default 8192)",
+    )
     p.add_argument("--voice-en", default=env.get("HIKARI_VOICE_EN", Config.tts_voice_en))
     p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
     p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
-    p.add_argument("--output-latency-ms", type=float,
-                   default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
-                   help="the app's audio output latency, for the always-listening echo guard (default 160)")
+    p.add_argument(
+        "--output-latency-ms",
+        type=float,
+        default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
+        help="the app's audio output latency, for the always-listening echo guard (default 160)",
+    )
     p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
     a = p.parse_args(argv)
     return Config(

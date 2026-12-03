@@ -77,6 +77,7 @@ cd core
 uv sync                    # the tests don't need the speech extra
 uv run pytest              # unit + WebSocket end-to-end (mock engines) + the real protocol console, if Node is installed
 uv run ruff check .
+uv run ruff format .
 uv run python ../scripts/gen_protocol.py --check   # generated Pydantic models match the schema
 ```
 

@@ -70,11 +70,17 @@ class KokoroTTS:
                 except (ValueError, AttributeError) as e:
                     log.debug("kokoro timings unusable (%s); using loudness", e)
                     exact = False
-                    phonemes += [{**p, "start": p["start"] + t_ms, "end": p["end"] + t_ms}
-                                 for p in loudness_phonemes(audio, TTS_RATE)]
+                    phonemes += [
+                        {**p, "start": p["start"] + t_ms, "end": p["end"] + t_ms}
+                        for p in loudness_phonemes(audio, TTS_RATE)
+                    ]
                 parts.append(audio)
                 t_ms += len(audio) / TTS_RATE * 1000
         samples = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-        return Speech(samples=samples, rate=TTS_RATE, phonemes=phonemes,
-                      phoneme_source="tts" if exact else "aligner",
-                      language="hi" if lang == "h" else language)
+        return Speech(
+            samples=samples,
+            rate=TTS_RATE,
+            phonemes=phonemes,
+            phoneme_source="tts" if exact else "aligner",
+            language="hi" if lang == "h" else language,
+        )

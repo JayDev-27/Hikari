@@ -42,6 +42,8 @@ def language_hint(language: str, user_text: str) -> str | None:
     if language == "hinglish" and has_devanagari(user_text):
         return LANGUAGE_HINTS["hinglish-devanagari"]
     return LANGUAGE_HINTS.get(language)
+
+
 # Private-use code points mark where a cue sits inside the text stream, so the cue stays attached to
 # the right sentence and character offset through sentence splitting.
 _MARK_BASE = 0xE000
@@ -86,8 +88,15 @@ def _gesture_at_ms(phonemes: list[dict], duration_ms: float, ratio: float) -> fl
 
 
 class Turn:
-    def __init__(self, engines: Engines, emit: Emit, turn_id: str, messages: list[dict[str, str]],
-                 context_budget: int | None = None, llm_ready: asyncio.Future | None = None) -> None:
+    def __init__(
+        self,
+        engines: Engines,
+        emit: Emit,
+        turn_id: str,
+        messages: list[dict[str, str]],
+        context_budget: int | None = None,
+        llm_ready: asyncio.Future | None = None,
+    ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
         self.turn_id = turn_id
@@ -105,8 +114,10 @@ class Turn:
         await self.emit("latency.mark", {"stage": "eos", "ms": 0})
         await self.emit("state", {"state": "thinking"})
         if self.engines.stt is None:
-            await self._fail("stt_unavailable", "speech-to-text isn't installed: run `uv sync --extra speech` "
-                                                "and scripts/fetch_models.py")
+            await self._fail(
+                "stt_unavailable",
+                "speech-to-text isn't installed: run `uv sync --extra speech` and scripts/fetch_models.py",
+            )
             return self.result
         try:
             tr = await asyncio.to_thread(self.engines.stt.transcribe, samples, rate)
@@ -203,11 +214,20 @@ class Turn:
                     await self.emit("state", {"state": "speaking"})
                 # Recorded before sending: a barge-in can land while the chunk is on its way.
                 self.result.spoken.append(Spoken(seq, text, duration_ms))
-                await self.emit("tts.chunk", {
-                    "seq": seq, "sampleRate": speech.rate, "encoding": "pcm_s16le", "pcm": encode_pcm16(speech.samples),
-                    "durationMs": duration_ms, "text": text, "language": speech.language,
-                    "phonemes": speech.phonemes, "phonemeSource": speech.phoneme_source,
-                })
+                await self.emit(
+                    "tts.chunk",
+                    {
+                        "seq": seq,
+                        "sampleRate": speech.rate,
+                        "encoding": "pcm_s16le",
+                        "pcm": encode_pcm16(speech.samples),
+                        "durationMs": duration_ms,
+                        "text": text,
+                        "language": speech.language,
+                        "phonemes": speech.phonemes,
+                        "phonemeSource": speech.phoneme_source,
+                    },
+                )
                 if seq == 0:
                     await self.emit("latency.mark", {"stage": "tts_first_chunk", "ms": self._ms()})
                 seq += 1

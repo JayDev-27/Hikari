@@ -75,9 +75,12 @@ def test_trim_silence_shifts_phonemes():
 
     rate = 24000
     x = np.zeros(rate, dtype=np.float32)  # 1 s: silence, 0.4–0.6 s tone, silence
-    x[int(0.4 * rate):int(0.6 * rate)] = 0.5
-    ph = [{"p": "sil", "start": 0.0, "end": 400.0}, {"p": "a", "start": 400.0, "end": 600.0, "stress": 1.0},
-          {"p": "sil", "start": 600.0, "end": 1000.0}]
+    x[int(0.4 * rate) : int(0.6 * rate)] = 0.5
+    ph = [
+        {"p": "sil", "start": 0.0, "end": 400.0},
+        {"p": "a", "start": 400.0, "end": 600.0, "stress": 1.0},
+        {"p": "sil", "start": 600.0, "end": 1000.0},
+    ]
     y, out = trim_silence(x, rate, ph)
     assert leading_silence_ms(y, rate) == pytest.approx(30, abs=1)
     assert len(y) / rate * 1000 == pytest.approx(30 + 200 + 120, abs=1)

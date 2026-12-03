@@ -10,8 +10,15 @@ FRAME_MS = 25.0  # Kokoro duration frames: 600 samples at 24 kHz
 # misaki (Kokoro's English G2P) writes diphthongs and a few sounds as single symbols; the app's
 # lip-sync table (apps/desktop/src/lipsync/phonemeMap.ts) reads espeak-style IPA.
 MISAKI_TO_IPA = {
-    "A": "eɪ", "I": "aɪ", "W": "aʊ", "Y": "ɔɪ", "O": "oʊ", "Q": "əʊ",
-    "ᵊ": "ə", "ᵻ": "ɪ", "T": "ɾ",
+    "A": "eɪ",
+    "I": "aɪ",
+    "W": "aʊ",
+    "Y": "ɔɪ",
+    "O": "oʊ",
+    "Q": "əʊ",
+    "ᵊ": "ə",
+    "ᵻ": "ɪ",
+    "T": "ɾ",
 }
 STRESS = {"ˈ": 1.0, "ˌ": 0.5}
 # Modifiers that belong to the previous phoneme (length, aspiration, nasalisation, palatalisation…).

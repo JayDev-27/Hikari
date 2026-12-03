@@ -27,9 +27,16 @@ class SayTTS:
             out = Path(tmp) / "out.wav"
             subprocess.run(
                 ["say", "-v", voice, "-o", str(out), "--file-format=WAVE", f"--data-format=LEI16@{TTS_RATE}", text],
-                check=True, capture_output=True, timeout=30,
+                check=True,
+                capture_output=True,
+                timeout=30,
             )
             samples, rate = read_wav(out.read_bytes())
         samples = resample(samples, rate, TTS_RATE)
-        return Speech(samples=samples, rate=TTS_RATE, phonemes=loudness_phonemes(samples, TTS_RATE),
-                      phoneme_source="aligner", language=language)
+        return Speech(
+            samples=samples,
+            rate=TTS_RATE,
+            phonemes=loudness_phonemes(samples, TTS_RATE),
+            phoneme_source="aligner",
+            language=language,
+        )

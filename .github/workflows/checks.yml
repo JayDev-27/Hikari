@@ -87,6 +87,9 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Format check
+        run: uv run ruff format --check .
+
       - name: Tests (every emitted frame validated against the schema)
         run: uv run pytest -q
 

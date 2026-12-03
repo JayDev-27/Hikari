@@ -187,8 +187,9 @@ class Hub:
             case "character.select":
                 # A reply still being generated belongs to the old persona: don't let it play on the new avatar.
                 await self.cancel_turn(None, None, why="character switch", stop_audio=True)
-                self.character = Character(p.id, p.displayName, p.persona,
-                                           p.defaultLanguage.root if p.defaultLanguage else None)
+                self.character = Character(
+                    p.id, p.displayName, p.persona, p.defaultLanguage.root if p.defaultLanguage else None
+                )
                 log.info("character: %s (%s), persona %d chars", p.displayName, p.id, len(p.persona))
                 self.prime_llm()
             case "audio.in.chunk":
@@ -211,24 +212,48 @@ class Hub:
                 await self.send(client, "memory.results", {"items": [], "total": 0}, reply_to=msg_id)
             case "memory.upsert" | "memory.delete":
                 code = f"{type_}_failed"  # memory.upsert_failed | memory.delete_failed (DECISIONS M5)
-                await self.send(client, "error", {"code": code, "message": "memory isn't implemented in the core yet",
-                                                  "recoverable": True}, reply_to=msg_id)
+                await self.send(
+                    client,
+                    "error",
+                    {"code": code, "message": "memory isn't implemented in the core yet", "recoverable": True},
+                    reply_to=msg_id,
+                )
             case "voice_lab.event":
-                await self.send(client, "error", {"code": "voice_lab.not_implemented",
-                                                  "message": "Voice Lab isn't implemented in the core yet",
-                                                  "recoverable": True}, reply_to=msg_id)
+                await self.send(
+                    client,
+                    "error",
+                    {
+                        "code": "voice_lab.not_implemented",
+                        "message": "Voice Lab isn't implemented in the core yet",
+                        "recoverable": True,
+                    },
+                    reply_to=msg_id,
+                )
             case _:
                 log.debug("ignoring %s", type_)
 
     async def on_hello(self, client: Client, p) -> None:
         client.role = p.role
         log.info("hello from %s (protocol %s)", p.role, p.protocolVersion)
-        await self.send(client, "hello", {"role": "core", "protocolVersion": PROTOCOL_VERSION,
-                                          "capabilities": ["stt", "llm", "tts", "tts.chunk.phonemes", "barge_in",
-                                                           "avatar.cues"]})
+        await self.send(
+            client,
+            "hello",
+            {
+                "role": "core",
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": ["stt", "llm", "tts", "tts.chunk.phonemes", "barge_in", "avatar.cues"],
+            },
+        )
         if major(p.protocolVersion) != major(PROTOCOL_VERSION):
-            await self.send(client, "error", {"code": "protocol_mismatch", "recoverable": False,
-                                              "message": f"core speaks {PROTOCOL_VERSION}, client {p.protocolVersion}"})
+            await self.send(
+                client,
+                "error",
+                {
+                    "code": "protocol_mismatch",
+                    "recoverable": False,
+                    "message": f"core speaks {PROTOCOL_VERSION}, client {p.protocolVersion}",
+                },
+            )
             await client.ws.close(code=1002)
 
     async def on_audio(self, client: Client, p) -> None:
@@ -284,13 +309,15 @@ class Hub:
                 client.utterance_during_playback = False
                 client.listening_sent = False
                 if started_during_playback and self.last_barge_in < time.monotonic() - len(ev.audio) / STT_RATE:
-                    log.info("ignored %.1f s of speech heard while she was talking (no barge_in: likely echo)",
-                             len(ev.audio) / STT_RATE)
+                    log.info(
+                        "ignored %.1f s of speech heard while she was talking (no barge_in: likely echo)",
+                        len(ev.audio) / STT_RATE,
+                    )
                     continue
                 audio = ev.audio
                 if client.carry_audio is not None:
                     # capped like any utterance, so repeated joins can't grow without bound
-                    audio = np.concatenate([client.carry_audio, audio])[-MAX_UTTERANCE_S * STT_RATE:]
+                    audio = np.concatenate([client.carry_audio, audio])[-MAX_UTTERANCE_S * STT_RATE :]
                     client.carry_audio = None
                 log.info("utterance (vad, %s): %.2f s", ev.reason, len(audio) / STT_RATE)
                 await self.start_turn(client, "vad", samples=audio, rate=STT_RATE, eos_ago_s=ev.silence_ms / 1000)
@@ -328,8 +355,11 @@ class Hub:
             for client in list(self.clients.values()):
                 # Any leftover state counts, not only confirmed speech: a frame or two from before a mute must not
                 # combine with sound that comes after it.
-                if (client.detector is not None and now - client.last_open_mic_at > OPEN_MIC_GAP_S
-                        and (not client.detector.idle or client.carry_audio is not None)):
+                if (
+                    client.detector is not None
+                    and now - client.last_open_mic_at > OPEN_MIC_GAP_S
+                    and (not client.detector.idle or client.carry_audio is not None)
+                ):
                     await self.close_open_mic(client, "open-mic stream stopped")
 
     async def close_open_mic(self, client: Client, why: str) -> None:
@@ -352,8 +382,16 @@ class Hub:
 
     # ---------- turns ----------
 
-    async def start_turn(self, requester: Client, reason: str, *, text: str | None = None,
-                         samples: np.ndarray | None = None, rate: int = 16000, eos_ago_s: float = 0.0) -> None:
+    async def start_turn(
+        self,
+        requester: Client,
+        reason: str,
+        *,
+        text: str | None = None,
+        samples: np.ndarray | None = None,
+        rate: int = 16000,
+        eos_ago_s: float = 0.0,
+    ) -> None:
         """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it."""
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
@@ -367,14 +405,19 @@ class Hub:
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             char = self.character
             history = self.history.setdefault(char.id, [])
-            messages = [{"role": "system", "content": self._system_prompt()}, *history[-2 * self.cfg.history_turns:]]
+            messages = [{"role": "system", "content": self._system_prompt()}, *history[-2 * self.cfg.history_turns :]]
 
             async def emit(type_: str, payload: dict) -> None:
                 await self.broadcast(type_, payload, requester, turn_id)
 
-            turn = Turn(self.engines, emit, turn_id, messages,
-                        context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
-                        llm_ready=self._prime_task)
+            turn = Turn(
+                self.engines,
+                emit,
+                turn_id,
+                messages,
+                context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
+                llm_ready=self._prime_task,
+            )
             turn.t0 -= eos_ago_s
             coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
@@ -395,7 +438,8 @@ class Hub:
         self._prime_task = asyncio.create_task(prime(self._system_prompt()))
         # Priming is best-effort: a failure is logged here, never raised into the turn waiting on it.
         self._prime_task.add_done_callback(
-            lambda t: t.cancelled() or t.exception() is None or log.debug("prime failed: %s", t.exception()))
+            lambda t: t.cancelled() or t.exception() is None or log.debug("prime failed: %s", t.exception())
+        )
 
     def _finished(self, turn: Turn, char_id: str, task: asyncio.Task) -> None:
         if task.cancelled():
@@ -433,8 +477,14 @@ class Hub:
             del h[idx]
         log.info("[%s] interrupted during playback; history trimmed to what was heard", turn.turn_id)
 
-    async def cancel_turn(self, played_until_seq: int | None, played_ms: float | None, why: str,
-                          remember: bool = True, stop_audio: bool = False) -> None:
+    async def cancel_turn(
+        self,
+        played_until_seq: int | None,
+        played_ms: float | None,
+        why: str,
+        remember: bool = True,
+        stop_audio: bool = False,
+    ) -> None:
         """remember=False: the user's words go into the next turn instead (they kept talking).
         stop_audio=True: tell the app to stop audio it has already queued. The app stops on its own for a UI
         barge-in, and its queue is reset by the next `turn.start`, but nothing else would stop it before then."""
@@ -447,8 +497,9 @@ class Hub:
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
         if remember and turn.result.user is not None:
-            self._remember(self.turn_char_id, turn.result.user,
-                           heard_text(turn.result.spoken, played_until_seq, played_ms))
+            self._remember(
+                self.turn_char_id, turn.result.user, heard_text(turn.result.spoken, played_until_seq, played_ms)
+            )
         if stop_audio and turn.result.spoken:  # chunks were sent, so the app may be playing or about to
             await self.broadcast("barge_in", {"source": "core"}, requester, turn.turn_id)
         await self.broadcast("tts.end", {"reason": "barge_in"}, requester, turn.turn_id)

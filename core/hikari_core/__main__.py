@@ -12,8 +12,7 @@ def main(argv: list[str] | None = None) -> None:
     from .config import from_env_and_args
 
     cfg = from_env_and_args(argv if argv is not None else sys.argv[1:])
-    logging.basicConfig(level=cfg.log_level, format="%(asctime)s.%(msecs)03d %(name)s %(message)s",
-                        datefmt="%H:%M:%S")
+    logging.basicConfig(level=cfg.log_level, format="%(asctime)s.%(msecs)03d %(name)s %(message)s", datefmt="%H:%M:%S")
     # Quiet third-party noise (torch/transformers warnings from Kokoro).
     warnings.filterwarnings("ignore")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")

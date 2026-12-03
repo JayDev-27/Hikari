@@ -124,8 +124,18 @@ from tests.test_server import env, hello, make_client, until_done  # noqa: E402
 def stream(ws, audio: np.ndarray, start_seq: int = 0) -> int:
     seq = start_seq
     for i in range(0, len(audio), 320):
-        ws.send_json(env("audio.in.chunk", {"seq": seq, "sampleRate": RATE, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(audio[i : i + 320]), "pushToTalk": False}))
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": seq,
+                    "sampleRate": RATE,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(audio[i : i + 320]),
+                    "pushToTalk": False,
+                },
+            )
+        )
         seq += 1
     return seq
 
@@ -173,7 +183,7 @@ def test_playback_timeline_counts_lead_and_output_latency():
     t0 = _time.monotonic()
     hub._queue_playback(0.5)
     assert not hub.playing()  # sent, but not audible yet (lead + output latency)
-    (start, end), = hub.audible
+    ((start, end),) = hub.audible
     assert start == pytest.approx(t0 + 0.19, abs=0.02)
     assert end == pytest.approx(t0 + 0.69, abs=0.02)  # audible tail ends 160 ms after the data
     assert hub.sched_until == pytest.approx(t0 + 0.53, abs=0.02)  # the app's own cursor has no output latency
@@ -331,8 +341,18 @@ def test_push_to_talk_during_a_continuation_keeps_the_earlier_sentence_in_front(
     with client, client.websocket_connect("/ws") as ws:
         hello(ws)
         _sentence_then_continuation(ws)
-        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": RATE, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(tone(1.0)), "pushToTalk": True}))
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": 0,
+                    "sampleRate": RATE,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(tone(1.0)),
+                    "pushToTalk": True,
+                },
+            )
+        )
         ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
         frames = []
         while not any(f["type"] == "stt.final" for f in frames):
@@ -397,8 +417,18 @@ def test_push_to_talk_audio_resets_a_pending_open_mic_utterance():
         hello(ws)
         stream(ws, tone(0.8))
         assert ws.receive_json()["payload"]["state"] == "listening"
-        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": RATE, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(tone(0.5)), "pushToTalk": True}))
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": 0,
+                    "sampleRate": RATE,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(tone(0.5)),
+                    "pushToTalk": True,
+                },
+            )
+        )
         assert ws.receive_json()["payload"]["state"] == "idle"
         assert not any(c.detector and c.detector.in_speech for c in hub.clients.values())  # nothing pending
         ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
@@ -494,8 +524,12 @@ def test_turn_ended_too_early_is_joined_with_what_follows():
         _time.sleep(0.05)
         stream(ws, np.concatenate([tone(1.0), silence(1.0)]), seq)  # "…कल मेरी meeting है"
         frames = []
-        while not (frames and frames[-1]["type"] == "state" and frames[-1]["payload"]["state"] == "idle"
-                   and any(f["type"] == "stt.final" for f in frames)):
+        while not (
+            frames
+            and frames[-1]["type"] == "state"
+            and frames[-1]["payload"]["state"] == "idle"
+            and any(f["type"] == "stt.final" for f in frames)
+        ):
             frames.append(ws.receive_json())
         ws.send_json(env("text.in", {"text": "echo: next"}))
         until_done(ws)
@@ -516,7 +550,17 @@ def test_open_mic_resamples(rate):
         hello(ws)
         audio = resample(np.concatenate([tone(1.0), silence(1.0)]), RATE, rate)
         for i, s in enumerate(range(0, len(audio), rate // 50)):
-            ws.send_json(env("audio.in.chunk", {"seq": i, "sampleRate": rate, "encoding": "pcm_s16le",
-                                                "data": encode_pcm16(audio[s : s + rate // 50]), "pushToTalk": False}))
+            ws.send_json(
+                env(
+                    "audio.in.chunk",
+                    {
+                        "seq": i,
+                        "sampleRate": rate,
+                        "encoding": "pcm_s16le",
+                        "data": encode_pcm16(audio[s : s + rate // 50]),
+                        "pushToTalk": False,
+                    },
+                )
+            )
         frames = until_done(ws)
     assert any(f["type"] == "turn.start" for f in frames)

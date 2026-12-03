@@ -39,9 +39,10 @@ def _unit_length(history: list[dict[str, str]], i: int) -> int:
     Dropping two messages just because the first is a user would split the next pair and leave a reply without its
     question, so a pair counts only when the next message really is the assistant's answer.
     """
-    if (history[i]["role"] == "user" and i + 1 < len(history) and history[i + 1]["role"] == "assistant"):
+    if history[i]["role"] == "user" and i + 1 < len(history) and history[i + 1]["role"] == "assistant":
         return 2
     return 1
+
 
 DEFAULT_PERSONA = """# Hikari
 

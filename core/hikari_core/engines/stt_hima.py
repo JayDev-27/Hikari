@@ -28,8 +28,16 @@ log = logging.getLogger("hikari.stt")
 DEFAULT_REPO = "Prahaladha/hima-asr-mlx-4bit"
 DEFAULT_REVISION = "d29cb7b2786e00f5c0fdcc9ae741181b3aca15ba"
 # Only what the trimmed loader reads (not the decision head or the repo's own hima_mlx.py).
-FILES = ["config.json", "model.safetensors", "mel_filters.npy", "tokenizer.json", "tokenizer_config.json",
-         "preprocessor_config.json", "LICENSE", "NOTICE"]
+FILES = [
+    "config.json",
+    "model.safetensors",
+    "mel_filters.npy",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "preprocessor_config.json",
+    "LICENSE",
+    "NOTICE",
+]
 MAX_SECONDS = 30  # the model takes 1–30 s clips; longer utterances are split (audio.split_windows) and joined
 _TAG = re.compile(r"^\s*<(\w+) (\w+)>")
 _NON_LATIN = re.compile(r"[^\W\d_a-z']", re.UNICODE)  # any letter outside a–z (text is lowercased)

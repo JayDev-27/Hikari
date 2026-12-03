@@ -64,7 +64,7 @@ class SileroVAD:
     def __call__(self, frame: np.ndarray) -> float:
         x = np.concatenate([self.context, frame.reshape(1, -1).astype(np.float32)], axis=1)
         out, self.state = self.session.run(None, {"input": x, "state": self.state, "sr": np.array(RATE, np.int64)})
-        self.context = x[:, -self.CONTEXT:]
+        self.context = x[:, -self.CONTEXT :]
         return float(out[0][0])
 
 
@@ -106,8 +106,15 @@ class SmartTurn:
 
     def __call__(self, audio: np.ndarray) -> float:
         audio = last_seconds(audio, self.SECONDS)
-        f = self.features(audio, sampling_rate=RATE, return_tensors="np", padding="max_length",
-                          max_length=self.SECONDS * RATE, truncation=True, do_normalize=True)
+        f = self.features(
+            audio,
+            sampling_rate=RATE,
+            return_tensors="np",
+            padding="max_length",
+            max_length=self.SECONDS * RATE,
+            truncation=True,
+            do_normalize=True,
+        )
         x = f.input_features.astype(np.float32)
         return float(self.session.run(None, {"input_features": x})[0][0][0])
 

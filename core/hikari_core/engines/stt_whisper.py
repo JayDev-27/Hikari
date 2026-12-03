@@ -44,8 +44,7 @@ class WhisperSTT:
     def _decode(self, model, audio: np.ndarray):
         mel = log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=N_SAMPLES)
         mel = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
-        result = decode(model, mel, DecodingOptions(language=None, without_timestamps=True, fp16=True,
-                                                     prompt=_PROMPT))
+        result = decode(model, mel, DecodingOptions(language=None, without_timestamps=True, fp16=True, prompt=_PROMPT))
         return result[0] if isinstance(result, list) else result
 
     def transcribe(self, samples: np.ndarray, rate: int) -> Transcript:

@@ -122,8 +122,18 @@ def test_push_to_talk_turn(assert_valid):
     with client.websocket_connect("/ws") as ws:
         hello(ws)
         for seq, i in enumerate(range(0, rate, 320)):  # 20 ms frames, like the app
-            ws.send_json(env("audio.in.chunk", {"seq": seq, "sampleRate": rate, "encoding": "pcm_s16le",
-                                                "data": encode_pcm16(audio[i : i + 320]), "pushToTalk": True}))
+            ws.send_json(
+                env(
+                    "audio.in.chunk",
+                    {
+                        "seq": seq,
+                        "sampleRate": rate,
+                        "encoding": "pcm_s16le",
+                        "data": encode_pcm16(audio[i : i + 320]),
+                        "pushToTalk": True,
+                    },
+                )
+            )
         ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
         frames = until_done(ws)
     assert_valid(frames)
@@ -137,10 +147,30 @@ def test_too_short_utterance_is_ignored_and_open_mic_audio_too():
     client, llm = make_client()
     with client.websocket_connect("/ws") as ws:
         hello(ws)
-        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": 16000, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(np.zeros(320, np.float32)), "pushToTalk": True}))
-        ws.send_json(env("audio.in.chunk", {"seq": 1, "sampleRate": 16000, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(np.zeros(16000, np.float32)), "pushToTalk": False}))
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": 0,
+                    "sampleRate": 16000,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(np.zeros(320, np.float32)),
+                    "pushToTalk": True,
+                },
+            )
+        )
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": 1,
+                    "sampleRate": 16000,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(np.zeros(16000, np.float32)),
+                    "pushToTalk": False,
+                },
+            )
+        )
         ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
         ws.send_json(env("memory.query", {"q": "x"}, id="ping"))
         assert ws.receive_json()["replyTo"] == "ping"  # nothing was emitted before this reply
@@ -152,8 +182,12 @@ def test_character_persona_and_history_reach_the_llm():
     with client.websocket_connect("/ws") as ws:
         hello(ws)
         persona = "# Mao\n\n## Identity\nA cat girl."
-        ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": persona,
-                                              "defaultLanguage": "hinglish"}))
+        ws.send_json(
+            env(
+                "character.select",
+                {"id": "mao", "displayName": "Mao", "persona": persona, "defaultLanguage": "hinglish"},
+            )
+        )
         ws.send_json(env("text.in", {"text": "echo: First reply."}))
         until_done(ws)
         ws.send_json(env("text.in", {"text": "Kya haal hai yaar?"}))
@@ -201,8 +235,10 @@ def test_late_barge_in_after_generation_trims_history():
         ws.send_json(env("text.in", {"text": "echo: ok"}))
         frames = until_done(ws)
     assert not any(f["payload"].get("reason") == "barge_in" for f in frames)  # nothing left to stop
-    assert llm.calls[1][1:-1] == [{"role": "user", "content": "tell me something"},
-                                  {"role": "assistant", "content": "Hi!"}]
+    assert llm.calls[1][1:-1] == [
+        {"role": "user", "content": "tell me something"},
+        {"role": "assistant", "content": "Hi!"},
+    ]
 
 
 def test_late_barge_in_before_any_audio_drops_the_reply():
@@ -312,8 +348,12 @@ def test_new_text_interrupts_running_turn():
         first_id = ws.receive_json()["turnId"]
         ws.send_json(env("text.in", {"text": "echo: second"}))
         frames = []
-        while not (frames and frames[-1]["type"] == "state" and frames[-1]["payload"]["state"] == "idle"
-                   and frames[-1]["turnId"] != first_id):
+        while not (
+            frames
+            and frames[-1]["type"] == "state"
+            and frames[-1]["payload"]["state"] == "idle"
+            and frames[-1]["turnId"] != first_id
+        ):
             frames.append(ws.receive_json())
     old = [f for f in frames if f["turnId"] == first_id]
     new = [f for f in frames if f["turnId"] != first_id]
@@ -345,8 +385,12 @@ def test_llm_failure_reports_error_and_ends_turn(assert_valid):
 def test_replies_go_to_app_and_requester_only():
     client, _ = make_client()
     # `with client`: one event loop for all three sockets (they share the hub, like real clients do)
-    with client, client.websocket_connect("/ws") as app, client.websocket_connect("/ws") as console, \
-            client.websocket_connect("/ws") as other:
+    with (
+        client,
+        client.websocket_connect("/ws") as app,
+        client.websocket_connect("/ws") as console,
+        client.websocket_connect("/ws") as other,
+    ):
         hello(app, "ui")
         hello(console, "console")
         hello(other, "console")
@@ -380,12 +424,14 @@ def test_fit_history_drops_oldest_pairs_and_keeps_system_and_message():
 
     history = []
     for i in range(12):
-        history += [{"role": "user", "content": f"question {i} " + "word " * 200},
-                    {"role": "assistant", "content": f"answer {i} " + "word " * 200}]
+        history += [
+            {"role": "user", "content": f"question {i} " + "word " * 200},
+            {"role": "assistant", "content": f"answer {i} " + "word " * 200},
+        ]
     system, user = "system " * 100, "the new message"
     kept = fit_history(system, history, user, budget=2000)
     assert kept and len(kept) % 2 == 0 and kept[0]["role"] == "user"
-    assert kept == history[-len(kept):]  # the newest context is what stays
+    assert kept == history[-len(kept) :]  # the newest context is what stays
     assert kept[-1]["content"].startswith("answer 11")
     assert fit_history(system, history, user, budget=10**6) == history
     assert fit_history(system, history, "x " * 50_000, budget=2000) == []  # a huge message: no history at all
@@ -398,13 +444,18 @@ def test_fit_history_never_splits_a_pair_after_an_unanswered_message(budget):
     from hikari_core.prompt import fit_history
 
     words = "word " * 60
-    history = [{"role": "user", "content": "failed turn " + words},  # no reply was stored
-               {"role": "user", "content": "q1 " + words}, {"role": "assistant", "content": "a1 " + words},
-               {"role": "user", "content": "q2 " + words}, {"role": "assistant", "content": "a2 " + words},
-               {"role": "user", "content": "interrupted " + words},  # cut off before a reply
-               {"role": "user", "content": "q3 " + words}, {"role": "assistant", "content": "a3 " + words}]
+    history = [
+        {"role": "user", "content": "failed turn " + words},  # no reply was stored
+        {"role": "user", "content": "q1 " + words},
+        {"role": "assistant", "content": "a1 " + words},
+        {"role": "user", "content": "q2 " + words},
+        {"role": "assistant", "content": "a2 " + words},
+        {"role": "user", "content": "interrupted " + words},  # cut off before a reply
+        {"role": "user", "content": "q3 " + words},
+        {"role": "assistant", "content": "a3 " + words},
+    ]
     kept = fit_history("system", history, "now", budget)
-    assert kept == history[len(history) - len(kept):]  # a suffix: only the oldest messages go
+    assert kept == history[len(history) - len(kept) :]  # a suffix: only the oldest messages go
     for i, m in enumerate(kept):
         if m["role"] == "assistant":
             assert i > 0 and kept[i - 1]["role"] == "user" and kept[i - 1]["content"][1:2] == m["content"][1:2]
@@ -416,8 +467,11 @@ def test_long_conversation_is_trimmed_before_it_reaches_the_llm():
     from hikari_core.server import create_app
 
     llm = RecordingLLM()
-    app = create_app(Config(engines="mock", llm_num_ctx=1500, llm_max_tokens=300),
-                     engines=Engines(stt=MockSTT(), llm=llm, tts=MockTTS()), warmup=False)
+    app = create_app(
+        Config(engines="mock", llm_num_ctx=1500, llm_max_tokens=300),
+        engines=Engines(stt=MockSTT(), llm=llm, tts=MockTTS()),
+        warmup=False,
+    )
     with TestClient(app).websocket_connect("/ws") as ws:
         hello(ws)
         for i in range(8):
@@ -441,8 +495,18 @@ def test_stt_language_drives_the_reply_hint():
     rate = 16000
     with client.websocket_connect("/ws") as ws:
         hello(ws)
-        ws.send_json(env("audio.in.chunk", {"seq": 0, "sampleRate": rate, "encoding": "pcm_s16le",
-                                            "data": encode_pcm16(np.full(rate, 0.1, np.float32)), "pushToTalk": True}))
+        ws.send_json(
+            env(
+                "audio.in.chunk",
+                {
+                    "seq": 0,
+                    "sampleRate": rate,
+                    "encoding": "pcm_s16le",
+                    "data": encode_pcm16(np.full(rate, 0.1, np.float32)),
+                    "pushToTalk": True,
+                },
+            )
+        )
         ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
         until_done(ws)
         ws.send_json(env("text.in", {"text": "Aaj ka plan kya hai yaar?"}))  # typed, romanised
@@ -489,7 +553,7 @@ def test_stt_flag_selects_engine_and_falls_back(monkeypatch):
     assert cfg.stt_model is None
 
 
-@pytest.mark.parametrize("persona",["", "# Reze\n\n## Identity\nAn adult café worker."])
+@pytest.mark.parametrize("persona", ["", "# Reze\n\n## Identity\nAn adult café worker."])
 def test_prompt_lists_every_protocol_cue(persona):
     from hikari_core.prompt import system_prompt
     from hikari_core.text.tags import EMOTIONS, GESTURES

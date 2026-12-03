@@ -21,8 +21,9 @@ CONSOLE = REPO / "apps/desktop/dev/protocol-console/console.mjs"
 
 
 def test_generated_protocol_is_current():
-    r = subprocess.run([sys.executable, str(REPO / "scripts/gen_protocol.py"), "--check"],
-                       capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, str(REPO / "scripts/gen_protocol.py"), "--check"], capture_output=True, text=True
+    )
     assert r.returncode == 0, r.stderr
 
 
@@ -44,8 +45,11 @@ def mock_core():
     if not shutil.which("node") or not CONSOLE.exists():
         pytest.skip("node or the protocol console isn't available")
     port = _free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "hikari_core", "--engines", "mock", "--port", str(port)],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "hikari_core", "--engines", "mock", "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
     deadline = time.time() + 20
     while time.time() < deadline:
         with socket.socket() as s:
@@ -61,8 +65,9 @@ def mock_core():
 
 
 def _console(url: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["node", str(CONSOLE), "--url", url, "--timeout", "15", *args],
-                          capture_output=True, text=True, timeout=30)
+    return subprocess.run(
+        ["node", str(CONSOLE), "--url", url, "--timeout", "15", *args], capture_output=True, text=True, timeout=30
+    )
 
 
 def test_console_text_turn(mock_core):
