@@ -11,17 +11,17 @@ She stands beside your windows, talks with you in English, हिंदी and H
 [![Code checks](https://github.com/JayDev-27/Hikari/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Hikari/actions/workflows/checks.yml)
 [![Rust checks](https://github.com/JayDev-27/Hikari/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Hikari/actions/workflows/rust.yml)
 [![CodeQL](https://github.com/JayDev-27/Hikari/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Hikari/actions/workflows/codeql.yml)
-[![Website](https://img.shields.io/website?url=https%3A%2F%2Fhikari-companion.vercel.app&label=website&up_message=live&up_color=5061cc)](https://hikari-companion.vercel.app)
+[![Website](https://img.shields.io/website?url=https%3A%2F%2Fhikari-ai-companion.vercel.app&label=website&up_message=live&up_color=5061cc)](https://hikari-ai-companion.vercel.app)
 <br>
 [![Winter of Code Social 2026](https://img.shields.io/badge/Winter_of_Code_Social-2026-8ea3ff)](https://woc.codesocial.tech)
 ![macOS 13+ on Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-5061cc?logo=apple)
 [![MIT License](https://img.shields.io/badge/License-MIT-5061cc)](LICENSE)
 
-**[Website](https://hikari-companion.vercel.app)** · [Quick start](#quick-start) · [Gallery](#gallery) · [The cast](#the-cast) · [Architecture](#architecture) · [Contributing](#contributing)
+**[Website](https://hikari-ai-companion.vercel.app)** · [Quick start](#quick-start) · [Gallery](#gallery) · [The cast](#the-cast) · [Architecture](#architecture) · [Contributing](#contributing)
 
-<a href="https://hikari-companion.vercel.app"><img src="assets/readme/website-demo.gif" alt="The Hikari website: a giant HIKARI wordmark over a periwinkle sky, a sakura bud that opens through three beats (Isn't just an assistant, Speaks your language, Everything stays here), then lets its petals go under the line She opens up the more you talk" width="100%"></a>
+<a href="https://hikari-ai-companion.vercel.app"><img src="assets/readme/website-demo.gif" alt="The Hikari website: a giant HIKARI wordmark over a periwinkle sky, a sakura bud that opens through three beats (Isn't just an assistant, Speaks your language, Everything stays here), then lets its petals go under the line She opens up the more you talk" width="100%"></a>
 
-<sub>The <a href="https://hikari-companion.vercel.app">website</a> blooms as you scroll: a three.js sakura in the app icon's colours.</sub>
+<sub>The <a href="https://hikari-ai-companion.vercel.app">website</a> blooms as you scroll: a three.js sakura in the app icon's colours.</sub>
 
 </div>
 
@@ -179,9 +179,9 @@ Build and rig your own model from a reference picture using the [Iki character g
 
 ## The website
 
-<a href="https://hikari-companion.vercel.app"><img src="assets/readme/website-hero.webp" alt="The Hikari website hero: a giant HIKARI wordmark, a periwinkle sakura bud, an info card and a cast reel on a light morning sky" width="100%"></a>
+<a href="https://hikari-ai-companion.vercel.app"><img src="assets/readme/website-hero.webp" alt="The Hikari website hero: a giant HIKARI wordmark, a periwinkle sakura bud, an info card and a cast reel on a light morning sky" width="100%"></a>
 
-The [website](https://hikari-companion.vercel.app) lives in [`website/`](website) (Vite, React, three.js, GSAP) and deploys to Vercel from `main`. The sakura is procedural: real petal geometry, a cloud-filled sky shader, and a water-like wake that follows your cursor.
+The [website](https://hikari-ai-companion.vercel.app) lives in [`website/`](website) (Vite, React, three.js, GSAP) and deploys to Vercel from `main`. The sakura is procedural: real petal geometry, a cloud-filled sky shader, and a water-like wake that follows your cursor.
 
 ```bash
 cd website
