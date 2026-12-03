@@ -32,6 +32,35 @@ def test_rolling_history_stays_capped_and_evicts_the_oldest(bench):
     assert [m["role"] for m in h] == ["user", "assistant"] * 12
 
 
+def test_benchmark_turns_get_the_production_context_budget(bench):
+    """run_case trims history with the same budget Hub.start_turn uses (--llm-num-ctx minus max tokens)."""
+    import asyncio
+    import inspect
+
+    from hikari_core.engines import Engines
+    from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+
+    class Recording(MockLLM):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        async def stream(self, messages):
+            self.calls.append(messages)
+            async for d in super().stream(messages):
+                yield d
+
+    assert "context_budget" in inspect.signature(bench.run_case).parameters
+    llm = Recording()
+    engines = Engines(stt=MockSTT(), llm=llm, tts=MockTTS())
+    tts_t = bench.Timed(engines.tts.synthesize)
+    engines.tts.synthesize = tts_t
+    messages = bench.prompt_messages("hiyori", 12, 12)
+    asyncio.run(bench.run_case(engines, None, tts_t, ("text-en", "hi"), None, messages, 1200))
+    sent = llm.calls[0]
+    assert sent[0]["role"] == "system" and len(sent) < len(messages) + 1  # older history was dropped to fit
+
+
 def test_rolling_history_grows_until_the_cap(bench):
     h = bench.rolling_history([], 1, 3)
     h = bench.rolling_history(h, 2, 3)
