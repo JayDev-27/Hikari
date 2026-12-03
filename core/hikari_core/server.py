@@ -334,6 +334,9 @@ class Hub:
         """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it."""
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
+            # The app resets its playback queue on turn.start, even when the previous reply had finished generating
+            # (so there was nothing to cancel) and its audio was still queued: mirror that here.
+            self._stop_playback()
             self.last_reply = None
             self.turn_vad_audio = None  # set again by on_open_mic for a joinable open-mic turn
             self.turn_no += 1

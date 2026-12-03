@@ -134,6 +134,7 @@ class TurnDetector:
     silence_only_ms: float = 700  # endpoint without Smart Turn
     pre_roll_ms: float = 300
     min_speech_ms: float = 250  # shorter blips (a cough, a click) are dropped
+    candidate_gap_ms: float = 100  # a pause this long before min_speech_ms is reached ends the candidate (a blip)
     max_s: float = 60
     _buf: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
     _pre: list = field(default_factory=list)
@@ -194,6 +195,11 @@ class TurnDetector:
                     return ev
         else:
             self._silence_ms += FRAME_MS
+            if not self._announced and self._silence_ms >= self.candidate_gap_ms:
+                # Not yet speech (under min_speech_ms) and now a pause: a blip. Forget it, so two short clicks or
+                # coughs can't add up to "speech" across the gap.
+                self.reset()
+                return None
         if len(self._utt) * FRAME_MS >= self.max_s * 1000:
             return self._end("max_length")
         if self._silence_ms == 0:

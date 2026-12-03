@@ -71,6 +71,16 @@ class TestDetector:
         assert [e.kind for e in ev] == ["speech_start", "turn_end"]
         assert len(ev[1].audio) / RATE > 1.8
 
+    def test_two_blips_with_a_gap_do_not_add_up_to_speech(self):
+        d = TurnDetector(vad=EnergyVAD())
+        ev = run(d, np.concatenate([tone(0.15), silence(0.5), tone(0.15), silence(1.0)]))
+        assert ev == []  # neither sound qualifies on its own; nothing is announced or ended
+
+    def test_a_short_dip_inside_real_speech_still_counts(self):
+        d = TurnDetector(vad=EnergyVAD())
+        ev = run(d, np.concatenate([tone(0.15), silence(0.06), tone(0.4), silence(1.0)]))  # a dip between syllables
+        assert [e.kind for e in ev] == ["speech_start", "turn_end"]
+
     def test_short_blip_produces_no_events_at_all(self):
         d = TurnDetector(vad=EnergyVAD())
         assert run(d, np.concatenate([tone(0.15), silence(1.0)])) == []  # no speech_start, no turn_end
@@ -253,6 +263,22 @@ def test_cancelling_after_audio_was_sent_tells_the_app_to_stop_it():
     assert "barge_in" in kinds and kinds.index("barge_in") < kinds.index("tts.end")
     barge = next(f for f in frames if f["type"] == "barge_in")
     assert barge["payload"] == {"source": "core"}
+
+
+def test_new_turn_clears_the_playback_estimate():
+    """Her previous reply finished generating but its audio is still queued; a new turn starts. The app resets its
+    queue on turn.start, so the core must stop treating that audio as audible too."""
+    client, llm = make_client()
+    hub = client.app.state.hub
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("text.in", {"text": "hi"}))
+        until_done(ws)  # generation done; several seconds of audio still "queued"
+        assert hub.audible  # the core still expects her voice to be audible
+        ws.send_json(env("text.in", {"text": "echo: next"}))
+        assert ws.receive_json()["type"] == "turn.start"
+        assert not hub.audible or hub.audible[0][0] > _time.monotonic()  # only the new turn's audio, if any yet
+        until_done(ws)
 
 
 def test_cough_while_she_is_thinking_does_not_cancel_her_reply():
