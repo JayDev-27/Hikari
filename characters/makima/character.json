@@ -31,6 +31,10 @@
     "head_tilt": {
       "group": "Tilt",
       "index": 0
+    },
+    "clap": {
+      "group": "TapBody",
+      "index": 6
     }
   },
   "expressionMap": {
