@@ -122,6 +122,7 @@ jobs:
 
   website-lighthouse:
     name: Website mobile Lighthouse (before / after)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -244,7 +245,7 @@ jobs:
             '',
             'Both builds use the same GitHub-hosted runner, mobile emulation and Lighthouse configuration. Scores are lab measurements and can vary slightly between runs.'
           );
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\\n') + '\\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           NODE
 
       - name: Upload Lighthouse JSON reports
