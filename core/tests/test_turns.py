@@ -60,9 +60,35 @@ class TestDetector:
         assert len(calls) == 1
 
     def test_incomplete_waits_then_forces_end(self):
-        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.1)
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.0)
         ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
         assert ev[-1].kind == "turn_end" and ev[-1].reason == "silence" and ev[-1].silence_ms >= 1500
+
+    def test_weak_smart_turn_score_ends_sooner(self):
+        # Hinglish-like weak score (0.05–0.5, e.g. 0.11): a clear pause ends the turn
+        # far sooner than the full 1500 ms force_ms, at weak_force_ms (~500 ms).
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11)
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        end = ev[-1]
+        assert end.kind == "turn_end"
+        assert end.reason == "silence"
+        assert 480 <= end.silence_ms < 540
+
+    def test_strong_smart_turn_still_ends_promptly(self):
+        # English/Hindi (> 0.5) is unaffected: ends at the check_ms pause.
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.9)
+        ev = run(d, np.concatenate([tone(1.0), silence(1.0)]))
+        end = ev[-1]
+        assert end.reason == "complete"
+        assert end.silence_ms < 300
+
+    def test_zero_smart_turn_still_forces_full_wait(self):
+        # A score of 0 still waits the full force_ms (1500 ms).
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.0)
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        end = ev[-1]
+        assert end.reason == "silence"
+        assert end.silence_ms >= 1500
 
     def test_mid_sentence_pause_then_more_speech_is_one_turn(self):
         answers = iter([0.2, 0.9])  # "I want to…" (pause) "…order pizza." (pause)
