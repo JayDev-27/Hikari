@@ -172,7 +172,7 @@ jobs:
             local root="$1"
             local output="$2"
             local port=4173
-            "$root/website/node_modules/.bin/vite" preview --host 127.0.0.1 --port "$port" --strictPort > "$RUNNER_TEMP/vite-preview.log" 2>&1 &
+            "$root/website/node_modules/.bin/vite" preview "$root/website" --host 127.0.0.1 --port "$port" --strictPort > "$RUNNER_TEMP/vite-preview.log" 2>&1 &
             local server_pid=$!
             for attempt in $(seq 1 30); do
               if curl --silent --fail "http://127.0.0.1:$port" >/dev/null; then
