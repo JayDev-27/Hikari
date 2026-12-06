@@ -27,8 +27,27 @@ export function Hero({ onGet }: { onGet: () => void }) {
   const root = useRef<HTMLElement>(null);
   const word = useRef<HTMLHeadingElement>(null);
   const cta = useRef<HTMLButtonElement>(null);
+  const reel = useRef<HTMLVideoElement>(null);
 
   useEffect(() => magnetic(cta.current), []);
+  useEffect(() => {
+    const video = reel.current;
+    if (!video) return;
+    const desktop = window.matchMedia('(min-width: 1081px)');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPlayback = () => {
+      if (desktop.matches && !reducedMotion.matches) void video.play().catch(() => {});
+      else video.pause();
+    };
+    desktop.addEventListener('change', syncPlayback);
+    reducedMotion.addEventListener('change', syncPlayback);
+    syncPlayback();
+    return () => {
+      desktop.removeEventListener('change', syncPlayback);
+      reducedMotion.removeEventListener('change', syncPlayback);
+      video.pause();
+    };
+  }, []);
   useEffect(() => {
     const el = root.current;
     const w = word.current;
@@ -119,7 +138,7 @@ export function Hero({ onGet }: { onGet: () => void }) {
         </aside>
 
         <a className="hero-reel hero-fade" href="#cast" onClick={(e) => (e.preventDefault(), scrollToTarget('#cast'))}>
-          <video src="/media/signature-motions.mp4" muted loop autoPlay playsInline preload="metadata" aria-hidden="true" />
+          <video ref={reel} src="/media/signature-motions.mp4" muted loop playsInline preload="none" aria-hidden="true" />
           <span className="hero-reel-label"><Play size={11} fill="currentColor" /> Meet the cast</span>
         </a>
 
