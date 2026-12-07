@@ -76,17 +76,20 @@ class OllamaLLM:
         except httpx.HTTPError as e:
             log.warning("ollama warmup failed: %s", e)
 
-    async def prime(self, system: str) -> None:
-        """Process the system prompt once (1 output token) so Ollama's prompt cache holds it before the first turn.
+    async def prime(self, system: str, history: list[dict[str, str]] | None = None) -> None:
+        """Process the system prompt and history once (1 output token) so Ollama's prompt cache holds them before
+        the next turn sends them again.
 
-        Without this, the first reply after start-up or a character switch pays for the whole prompt (~1–3 s).
+        Without this, the first reply after start-up or a character switch pays for the whole prompt (~1–3 s), and a
+        history window jump (prompt.cache_window) costs up to ~8 s on an M2. The trailing "hi" is never cached usefully;
+        it only gives the chat template a final user turn, so earlier messages render as they will in the real request.
         """
         body = {
             "model": self.model,
             "stream": False,
             "think": False,
             "keep_alive": "30m",
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": "hi"}],
+            "messages": [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": "hi"}],
             "options": {**self.options, "num_predict": 1},
         }
         try:

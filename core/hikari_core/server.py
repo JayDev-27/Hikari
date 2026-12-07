@@ -26,7 +26,7 @@ from .audio import STT_RATE, decode_pcm, resample
 from .config import Config
 from .engines import Engines, build
 from .pipeline import Turn, TurnResult, heard_text
-from .prompt import system_prompt
+from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
 from .replay import Recording, ReplayTurn
 from .turns import TurnDetector, build_detector_factory
@@ -90,6 +90,9 @@ class Hub:
         self.clients: dict[WebSocket, Client] = {}
         self.character = Character()
         self.history: dict[str, list[dict[str, str]]] = {}
+        # First history message sent to the LLM, per character: the window is append-only from here so the prompt
+        # prefix (and the LLM's prompt cache) survives from turn to turn (prompt.cache_window).
+        self.window_anchor: dict[str, dict[str, str] | None] = {}
         self.turn_no = 0
         self.turn: Turn | ReplayTurn | None = None
         self.turn_task: asyncio.Task[TurnResult] | None = None
@@ -415,11 +418,7 @@ class Hub:
                 turn = ReplayTurn(self.recording, emit, turn_id)
                 coro = turn.run(reason, text)
             else:
-                history = self.history.get(char.id, [])
-                messages = [
-                    {"role": "system", "content": self._system_prompt()},
-                    *history[-2 * self.cfg.history_turns :],
-                ]
+                messages = [{"role": "system", "content": self._system_prompt()}, *self._window(char.id)]
                 turn = Turn(
                     self.engines,
                     emit,
@@ -438,14 +437,28 @@ class Hub:
         c = self.character
         return system_prompt(c.persona, c.display_name, c.default_language)
 
+    def _window(self, char_id: str) -> list[dict[str, str]]:
+        """The history to send for `char_id`'s next turn (append-only between jumps: prompt.cache_window)."""
+        n = self.cfg.history_turns
+        window, self.window_anchor[char_id] = cache_window(
+            self.history.get(char_id, []), self.window_anchor.get(char_id), 2 * n, n
+        )
+        return window
+
     def prime_llm(self) -> None:
-        """Warm the LLM's prompt cache with the current character's system prompt, in the background."""
+        """Warm the LLM's prompt cache, in the background, with exactly the prefix the next turn will send: the
+        current character's system prompt and history window.
+
+        Runs on character select and after every turn, while her reply plays and the user thinks, so the next turn
+        only has to read the new user message, and a window jump (prompt.cache_window) is paid off the critical path.
+        A turn that starts while priming is still running waits for it (pipeline.PRIME_WAIT_S).
+        """
         prime = getattr(self.engines.llm, "prime", None)
-        if prime is None:
+        if prime is None or self.recording is not None:
             return
         if self._prime_task and not self._prime_task.done():
             self._prime_task.cancel()
-        self._prime_task = asyncio.create_task(prime(self._system_prompt()))
+        self._prime_task = asyncio.create_task(prime(self._system_prompt(), self._window(self.character.id)))
         # Priming is best-effort: a failure is logged here, never raised into the turn waiting on it.
         self._prime_task.add_done_callback(
             lambda t: t.cancelled() or t.exception() is None or log.debug("prime failed: %s", t.exception())
@@ -459,6 +472,8 @@ class Hub:
             return
         entry = self._remember(char_id, r.user, " ".join(s.text for s in r.spoken))
         self.last_reply = (char_id, turn, entry)
+        if char_id == self.character.id:
+            self.prime_llm()
 
     def _remember(self, char_id: str, user: str, assistant: str) -> dict | None:
         """Append a user/assistant exchange; returns the assistant entry (None if she said nothing)."""
@@ -486,6 +501,8 @@ class Hub:
         else:
             del h[idx]
         log.info("[%s] interrupted during playback; history trimmed to what was heard", turn.turn_id)
+        if char_id == self.character.id:
+            self.prime_llm()  # the primed prefix had the whole reply
 
     async def cancel_turn(
         self,
@@ -510,6 +527,8 @@ class Hub:
             self._remember(
                 self.turn_char_id, turn.result.user, heard_text(turn.result.spoken, played_until_seq, played_ms)
             )
+            if self.turn_char_id == self.character.id:
+                self.prime_llm()
         if stop_audio and turn.result.spoken:  # chunks were sent, so the app may be playing or about to
             await self.broadcast("barge_in", {"source": "core"}, requester, turn.turn_id)
         await self.broadcast("tts.end", {"reason": "barge_in"}, requester, turn.turn_id)

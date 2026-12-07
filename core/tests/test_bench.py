@@ -20,16 +20,24 @@ def bench():
     return mod
 
 
-def test_rolling_history_stays_capped_and_evicts_the_oldest(bench):
+def test_rolling_history_stores_like_the_hub_and_the_window_matches_it(bench):
+    """The bench stores history as Hub._remember does (4 * cap messages) and picks the window with cache_window, so
+    prompts extend the previous one between jumps, as in the app."""
+    from hikari_core.prompt import cache_window
+
     start = bench.prompt_messages("hiyori", 12, 12)[1:]
     assert len(start) == 24
-    h = start
-    for n in range(1, 4):
+    h, anchor, prev = start, start[0], None
+    jumps = 0
+    for n in range(1, 31):
         h = bench.rolling_history(h, n, 12)
-        assert len(h) == 24  # never more than the production cap of 12 exchanges
-        assert h[-2]["content"].startswith(f"Quick one, number {n}")
-    assert h[0] == start[6]  # three new exchanges pushed the three oldest out
-    assert [m["role"] for m in h] == ["user", "assistant"] * 12
+        assert len(h) <= 48 and h[-2]["content"].startswith(f"Quick one, number {n}")
+        window, anchor = cache_window(h, anchor, 24, 12)
+        assert 12 <= len(window) <= 24 and window[0]["role"] == "user"
+        if prev is not None and window[: len(prev)] != prev:
+            jumps += 1
+        prev = window
+    assert 1 <= jumps <= 5  # 30 turns, a jump every 6
 
 
 def test_benchmark_turns_get_the_production_context_budget(bench):
@@ -61,9 +69,8 @@ def test_benchmark_turns_get_the_production_context_budget(bench):
     assert sent[0]["role"] == "system" and len(sent) < len(messages) + 1  # older history was dropped to fit
 
 
-def test_rolling_history_grows_until_the_cap(bench):
-    h = bench.rolling_history([], 1, 3)
-    h = bench.rolling_history(h, 2, 3)
-    assert len(h) == 4
-    h = bench.rolling_history(bench.rolling_history(h, 3, 3), 4, 3)
-    assert len(h) == 6 and h[0]["content"].startswith("Quick one, number 2")
+def test_rolling_history_grows_until_the_storage_cap(bench):
+    h = []
+    for n in range(1, 8):
+        h = bench.rolling_history(h, n, 3)
+    assert len(h) == 12 and h[0]["content"].startswith("Quick one, number 2")

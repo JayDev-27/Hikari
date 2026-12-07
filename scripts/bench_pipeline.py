@@ -9,8 +9,10 @@ made with macOS `say` (English, Hindi, and Hinglish with English words), so no r
 
 Each turn gets a production-sized prompt: a real character's persona.md (`--character`, default hiyori) and a full
 conversation history (`--history`, default 12 exchanges = the core's maximum), like `Hub.start_turn` builds once a
-conversation is under way. Each call adds one new exchange and the oldest falls out of the capped window, as in a long
-real conversation: no call replays an earlier prompt, and only the system prompt stays a fixed, cacheable prefix.
+conversation is under way. Each call adds one new exchange, as in a long real conversation, and the history window is
+chosen exactly as `Hub.start_turn` chooses it (`prompt.cache_window`: append-only, jumping forward every few turns),
+so the LLM's prompt cache hits and misses as it would in the app. Between turns (untimed) the next prompt's prefix is
+primed, as `Hub.prime_llm` does while her reply plays; `--no-prime` skips that. No call replays an earlier prompt.
 `--character none --history 0` measures a first turn with no persona.
 
 Columns (ms since end of speech / end of typing):
@@ -43,7 +45,7 @@ from hikari_core.audio import decode_pcm, leading_silence_ms, read_wav
 from hikari_core.config import from_env_and_args
 from hikari_core.engines import build
 from hikari_core.pipeline import Turn
-from hikari_core.prompt import system_prompt
+from hikari_core.prompt import cache_window, system_prompt
 
 TARGET_MS = 1200
 VOICE = [  # (name, say voice, text)
@@ -106,10 +108,10 @@ def prompt_messages(character: str, history: int, history_turns: int) -> list[di
 
 
 def rolling_history(history: list[dict[str, str]], n: int, cap: int) -> list[dict[str, str]]:
-    """Append exchange `n` and keep the latest `cap` exchanges (the oldest falls out, as in a long conversation)."""
+    """Append exchange `n` to the stored history, keeping as much as the hub stores (Hub._remember: 4 * cap)."""
     new = [{"role": "user", "content": f"Quick one, number {n}: did you like the movie?"},
            {"role": "assistant", "content": f"Hmm, scene {n} was my favourite, honestly. What about you?"}]
-    return [*history, *new][-2 * cap:]
+    return [*history, *new][-4 * cap:]
 
 
 async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list,
@@ -159,6 +161,8 @@ async def main() -> int:
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--json")
+    ap.add_argument("--no-prime", action="store_true",
+                    help="skip priming the next prompt between turns (the hub does it while her reply plays)")
     ap.add_argument("--only", nargs="*", help="case names to run, e.g. voice-en text-en")
     ap.add_argument("--character", default="hiyori", help="persona from characters/<id>/persona.md, or none")
     ap.add_argument("--history", type=int, default=12, help="earlier exchanges in the prompt (core keeps up to 12)")
@@ -204,28 +208,36 @@ async def main() -> int:
     cases += [(c, None) for c in TEXT if not ours.only or c[0] in ours.only]
 
     rows: list[dict] = []
-    # Every call gets one new latest exchange, like a real conversation, where the previous turn is always new.
-    # The history is a rolling window capped at --history exchanges, as Hub.start_turn keeps it, so in a full
-    # conversation each new exchange pushes out the oldest. Only the system prompt stays a fixed prefix, and no call
+    # Every call gets one new latest exchange, like a real conversation, where the previous turn is always new, and
+    # the window sent is picked by prompt.cache_window as Hub.start_turn picks it (append-only between jumps). No call
     # replays an earlier prompt, including the unmeasured warm-up pass below.
     system_msg, rolling = messages[:1], list(messages[1:])
+    anchor = rolling[0] if rolling else None
     budget = cfg.llm_num_ctx - cfg.llm_max_tokens  # as Hub.start_turn passes it
     call_no = 0
 
     def with_fresh_exchange() -> list[dict[str, str]]:
-        nonlocal call_no, rolling
+        nonlocal call_no, rolling, anchor
         call_no += 1
         if ours.history == 0:
             return system_msg  # a first turn, nothing earlier
-        rolling = rolling_history(rolling, call_no, min(ours.history, cfg.history_turns))
-        return [*system_msg, *rolling]
+        cap = min(ours.history, cfg.history_turns)
+        rolling = rolling_history(rolling, call_no, cap)
+        window, anchor = cache_window(rolling, anchor, 2 * cap, cap)
+        return [*system_msg, *window]
+
+    async def next_prompt() -> list[dict[str, str]]:
+        msgs = with_fresh_exchange()
+        if prime and not ours.no_prime:  # Hub.prime_llm primes the next prefix after every turn, untimed
+            await prime(msgs[0]["content"], msgs[1:])
+        return msgs
 
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
-        await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange(), budget)
+        await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget)
     for i in range(ours.runs):
         for case, audio in cases:
-            r = await run_case(engines, stt_t, tts_t, case, audio, with_fresh_exchange(), budget)
+            r = await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget)
             r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)
