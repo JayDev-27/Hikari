@@ -143,6 +143,27 @@ def test_push_to_talk_turn(assert_valid):
     assert any(f["type"] == "tts.chunk" for f in frames)
 
 
+def test_silent_ptt_release_does_not_start_turn(assert_valid):
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        ws.send_json(env("memory.query", {"q": "x"}, id="ping"))
+        frames = []
+        while True:
+            f = ws.receive_json()
+            frames.append(f)
+            if f.get("replyTo") == "ping":
+                break
+    assert_valid(frames)
+    types = [f["type"] for f in frames]
+    assert "turn.start" not in types
+    assert "tts.chunk" not in types
+    assert "stt.final" not in types
+    assert frames[-1]["type"] == "memory.results"
+    assert llm.calls == []
+
+
 def test_too_short_utterance_is_ignored_and_open_mic_audio_too():
     client, llm = make_client()
     with client.websocket_connect("/ws") as ws:
