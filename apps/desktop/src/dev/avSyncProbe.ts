@@ -98,12 +98,19 @@ function savedMicDevice(): string | undefined {
 /**
  * Accept either a saved device id or a label substring, so a loopback device
  * (BlackHole, Loopback — they appear as audio inputs) can be picked by name:
- * `--mic-device=BlackHole`. Labels need microphone permission, which the app
- * normally already has; an unknown spec falls through to getUserMedia's error.
+ * `--mic-device=BlackHole`. Labels are empty until microphone permission is
+ * granted, so on a first run we open the default mic once (which asks), then
+ * enumerate again. An unknown spec falls through to getUserMedia's error.
  */
 async function resolveMic(spec?: string): Promise<string | undefined> {
   if (!spec) return undefined;
-  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+  const list = () => navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+  let devices = await list();
+  if (!devices.some((d) => d.kind === "audioinput" && d.label)) {
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => undefined);
+    probe?.getTracks().forEach((t) => t.stop());
+    devices = await list();
+  }
   const match =
     devices.find((d) => d.kind === "audioinput" && d.deviceId === spec) ??
     devices.find((d) => d.kind === "audioinput" && d.label.toLowerCase().includes(spec.toLowerCase()));
@@ -151,6 +158,9 @@ export async function runAvSyncProbe(rt: StageRuntime): Promise<void> {
   const reportedLatency = (mic?.settings as { latency?: number } | undefined)?.latency;
 
   const turnId = "avsync";
+  // Frame pacing is measured only from here: frames drawn while the permission
+  // prompt or device setup was pending are idle-tier (~30 fps) and would skew it.
+  const burstFrom = samples.length;
   rt.core.inject(msg("turn.start", { reason: "text" }, { turnId }));
   rt.core.inject(
     msg("tts.chunk", { seq: 0, sampleRate: SR, encoding: "pcm_s16le", pcm: encodePcm16(pcm), text: "A/V sync probe", phonemes, phonemeSource: "tts" }, { turnId }),
@@ -186,7 +196,8 @@ export async function runAvSyncProbe(rt: StageRuntime): Promise<void> {
     const near = valid.reduce((best, s) => (Math.abs(s.ctx - ctxOnset) < Math.abs(best.ctx - ctxOnset) ? s : best), valid[0]);
     return ctxToPerfMs(ctxOnset, { contextTime: near.ctx, performanceTime: near.perf });
   });
-  const dts = samples.slice(1).map((s, i) => s.t - samples[i].t).sort((a, b) => a - b);
+  const paced = samples.slice(burstFrom);
+  const dts = paced.slice(1).map((s, i) => s.t - paced[i].t).sort((a, b) => a - b);
   const frameMs = dts[Math.floor(dts.length / 2)] ?? 16.7;
   base.frameMs = round(frameMs);
   const raw = analyzeSync(audioOnsets, samples);
