@@ -145,6 +145,7 @@ async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audi
         "first_chunk": first("tts.chunk"),
         "total": first("tts.end"),
         "first_chunk_audio_ms": next((p.get("durationMs") for _, ty, p in events if ty == "tts.chunk"), None),
+        "first_text": next((p["text"] for _, ty, p in events if ty == "tts.chunk"), None),
         "in_core": next((t + leading_silence_ms(decode_pcm(p["pcm"], p["encoding"]), p["sampleRate"])
                          for t, ty, p in events if ty == "tts.chunk"), None),
         "heard": next((p["text"] for _, ty, p in events if ty == "stt.final"), None),

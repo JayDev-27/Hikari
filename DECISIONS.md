@@ -10,6 +10,23 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 - **Residual bias, stated rather than hidden:** WebAudio exposes no input timestamp. A mic-captured onset is stamped when its input block reaches the audio graph, so the measured offset reads slightly early (lips look earlier) relative to acoustic truth; the track's `latency` setting is logged as `acoustic.inputLatencyMs` when present but is not applied. For headphones use a loopback (`--mic-device=BlackHole`, matched by label); a Bluetooth headset's own mic forces macOS into HFP and changes the output path being measured, so keep the built-in input for a Bluetooth output where possible.
 - **Verification:** `src/lipsync/acoustic.test.ts` covers envelope placement, onset detection (real latency, a missed burst, a loud room, silence), clock mapping and an acoustic-onsets → mouth-frames offset; typecheck, lint, tests and `vite build` pass. **Real-device runs were not done in the implementation session** (no Rust toolchain or synced model assets there), so no speaker/headphone numbers are recorded yet. Run `pnpm -F desktop avsync` and `pnpm -F desktop avsync --mic` once per output device (built-in speakers, wired, Bluetooth) and add the means here.
 
+## 2026-12-08 — Short TTS chunks are cached; Kokoro stays on the CPU (B)
+
+- **Cache:** `engines/tts_cache.CachedTTS` wraps the real TTS (Kokoro or `say`) and keeps the audio and phoneme timings
+  of chunks up to 32 characters in a 256-entry LRU. Common opening reactions are synthesised at start-up. Kokoro and
+  `say` give the same audio for the same text and voice, so a hit sounds identical. The prompt makes every reply open
+  with a short reaction that the splitter sends on its own, so the chunk the user waits on is often one heard before.
+  `--no-tts-cache` (or `HIKARI_TTS_CACHE=0`) turns it off.
+- **Measured** (M2, all 5 bench cases × 8 runs, cache off then on): 40% of first chunks were hits. First-chunk TTS
+  went from 557 to 363 ms on average (hits ~0 ms, misses ~0.59 s) and heard latency from 2.06 to 1.92 s on average.
+  Medians stay noisy (~1.9 s either way) because LLM timing varies more than this saving. The most common first
+  chunks were "Arre haan!", "अरे वाह!" and "नमस्ते!"; English openings vary more ("Oh, let's make something yummy!").
+- **Kokoro on MPS rejected:** alone it is ~2× faster than the CPU (180–300 vs 380–540 ms for a first chunk), but in a
+  real turn it competes with Ollama for the GPU, and sentence → first chunk went to 1.0–1.7 s (vs ~0.6 s on the
+  CPU). Torch CPU thread count (2–8) made no real difference. `--tts-device cpu` stays the default.
+- **Still open for 1.2 s:** the LLM (~0.5–0.8 s to first token, plus ~0.3–0.5 s to the first sentence) and
+  first-chunk TTS on a cache miss (~0.6 s).
+
 ## 2026-12-07 — Cache-friendly history: append-only window + priming the next prefix (B)
 
 - **Problem (2026-12-03):** the history window was `history[-24:]`, sliding by one exchange every turn once a

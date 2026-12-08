@@ -186,6 +186,11 @@ median of 6 runs, old and new back to back on the same machine (2026-12-07):
 | text, English | — | 0.56 s | 1.19 s | 2.05 s | **2.21 s** | 4.26 s |
 | text, Hinglish | — | 0.72 s | 1.02 s | 1.65 s | **1.81 s** | 4.08 s |
 
+**Short-chunk TTS cache.** Short chunks (≤ 32 characters, usually her opening reaction) are synthesised once and
+replayed (`engines/tts_cache.py`; `--no-tts-cache` turns it off). In the bench, 40% of first chunks were hits,
+saving ~0.55 s each and ~130 ms per turn on average (DECISIONS 2026-12-08). Kokoro stays on the CPU: on MPS it
+competes with Ollama for the GPU and gets slower in a real turn.
+
 **The 1.2 s target is still not met**, but the LLM is no longer most of it:
 - **LLM first token** is now ~0.6–0.8 s (was ~3.1–3.3 s). Generating the first sentence adds ~0.3–0.6 s.
 - **TTS** of the first chunk takes ~0.6–0.8 s, now the biggest single stage left.

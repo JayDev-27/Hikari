@@ -45,6 +45,7 @@ class Config:
     tts_voice_hi: str = "hf_alpha"
     tts_speed: float = 1.0
     tts_device: str = "cpu"  # cpu | mps (Kokoro)
+    tts_cache: bool = True  # replay short chunks already synthesised (engines/tts_cache.py)
     say_voice_en: str = "Samantha"
     say_voice_hi: str = "Lekha"
     # The app's audio output latency (device buffer, Bluetooth…), for the always-listening echo guard's playback
@@ -111,6 +112,13 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
     p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
     p.add_argument(
+        "--no-tts-cache",
+        dest="tts_cache",
+        action="store_false",
+        default=env.get("HIKARI_TTS_CACHE", "1") != "0",
+        help="synthesise every chunk, even a short reaction heard before (for benchmarking)",
+    )
+    p.add_argument(
         "--output-latency-ms",
         type=float,
         default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
@@ -136,6 +144,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         tts_voice_en=a.voice_en,
         tts_voice_hi=a.voice_hi,
         tts_device=a.tts_device,
+        tts_cache=a.tts_cache,
         output_latency_ms=a.output_latency_ms,
         log_level=a.log_level.upper(),
         replay_turn=a.replay_turn,
