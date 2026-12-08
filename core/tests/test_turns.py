@@ -83,43 +83,10 @@ class TestDetector:
         assert end.reason == "silence"
         assert end.silence_ms >= 1500
 
-    def test_weak_score_uses_partial_language_probe(self):
-        # No session hint, but partial-audio probe detects Hinglish: end sooner.
-        d = TurnDetector(
-            vad=EnergyVAD(),
-            is_complete=lambda a: 0.11,
-            language=None,
-            probe_language=lambda a: "hinglish",
-        )
+    def test_weak_score_without_language_hint_waits_full_force(self):
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11)
         ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
-        end = ev[-1]
-        assert end.kind == "turn_end"
-        assert end.reason == "silence"
-        assert 480 <= end.silence_ms < 540
-
-    def test_weak_score_probe_non_hinglish_still_waits(self):
-        d = TurnDetector(
-            vad=EnergyVAD(),
-            is_complete=lambda a: 0.11,
-            language=None,
-            probe_language=lambda a: "en",
-        )
-        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
-        end = ev[-1]
-        assert end.kind == "turn_end"
-        assert end.reason == "silence"
-        assert end.silence_ms >= 1500
-
-    def test_weak_score_probe_error_falls_back_to_full_wait(self):
-        def boom(_):
-            raise RuntimeError("stt unavailable")
-
-        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11, language=None, probe_language=boom)
-        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
-        end = ev[-1]
-        assert end.kind == "turn_end"
-        assert end.reason == "silence"
-        assert end.silence_ms >= 1500
+        assert ev[-1].reason == "silence" and ev[-1].silence_ms >= 1500
 
     def test_strong_smart_turn_still_ends_promptly(self):
         # English/Hindi (> 0.5) is unaffected: ends at the check_ms pause.

@@ -624,6 +624,37 @@ def test_stt_language_drives_the_reply_hint():
     assert "romanised Hindi" in typed
 
 
+def test_heard_language_follows_stt_not_the_character():
+    """The weak-score Hinglish turn end is gated on what the user spoke (STT), never on the character's reply
+    language (every pack defaults to hinglish)."""
+    from hikari_core.engines import Transcript
+
+    langs = iter(["en", "hinglish"])
+
+    class LangSTT(MockSTT):
+        def transcribe(self, samples, rate):
+            return Transcript(text="kal meeting hai yaar", language=next(langs))
+
+    client, _ = make_client(stt=LangSTT())
+    hub = client.app.state.hub
+    rate = 16000
+    chunk = {
+        "seq": 0,
+        "sampleRate": rate,
+        "encoding": "pcm_s16le",
+        "pushToTalk": True,
+        "data": encode_pcm16(np.full(rate, 0.1, np.float32)),
+    }
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        assert hub.heard_language is None
+        for expected in ("en", "hinglish"):
+            ws.send_json(env("audio.in.chunk", chunk))
+            ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+            until_done(ws)
+            assert hub.heard_language == expected
+
+
 def test_legacy_whisper_model_override_keeps_whisper(monkeypatch):
     """Before Hima-ASR, HIKARI_STT_MODEL always named a Whisper repo; it must not be handed to Hima-ASR."""
     from hikari_core.config import from_env_and_args

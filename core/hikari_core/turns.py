@@ -141,8 +141,7 @@ class TurnDetector:
     weak_complete_threshold: float = 0.05  # Smart Turn score above pure silence; Hinglish (~0.11) lands here
     weak_force_ms: float = 500  # shorter forced end after a weak signal
     weak_complete_languages: frozenset[str] = frozenset({"hinglish"})  # score alone overlaps unfinished speech
-    language: str | None = None  # session language hint (e.g. "hinglish"); gates weak early-end
-    probe_language: Callable[[np.ndarray], str | None] | None = None  # optional partial-transcript/language probe
+    language: str | None = None  # what STT heard in the user's last turn; gates the weak early end
     silence_only_ms: float = 700  # endpoint without Smart Turn
     pre_roll_ms: float = 300
     min_speech_ms: float = 250  # shorter blips (a cough, a click) are dropped
@@ -240,18 +239,10 @@ class TurnDetector:
             log.debug("smart-turn %.2f after %.0f ms of silence", p, self._silence_ms)
             if p > 0.5:
                 return self._end("complete")
-            # Weak score overlaps unfinished speech in any language (0.01-0.41).
-            # Combine weak score with a language signal: session hint or a partial
-            # transcript/language probe on the buffered audio.
-            if self.weak_complete_threshold <= p <= 0.5:
-                lang = self.language
-                if lang not in self.weak_complete_languages and self.probe_language is not None:
-                    try:
-                        lang = self.probe_language(np.concatenate(self._utt))
-                    except Exception:  # noqa: BLE001 — probe is best-effort; never block turn end
-                        log.debug("language probe failed", exc_info=True)
-                if lang in self.weak_complete_languages:
-                    self._weak_complete = True
+            # A weak score overlaps unfinished speech in any language (0.01-0.41), so it only shortens the
+            # wait when the user is speaking Hinglish (complete Hinglish scores ~0.11).
+            if self.weak_complete_threshold <= p <= 0.5 and self.language in self.weak_complete_languages:
+                self._weak_complete = True
         return None
 
     def _announce(self) -> TurnEvent | None:

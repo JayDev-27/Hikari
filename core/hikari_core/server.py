@@ -118,6 +118,7 @@ class Hub:
         # Silero + Smart Turn are only needed for open mic: loaded in the background warmup or on the first open-mic
         # chunk, never before the server accepts connections.
         self.make_detector: Callable[[], TurnDetector] | None = None
+        self.heard_language: str | None = None  # language STT detected in the user's last turn
         self._detector_lock = asyncio.Lock()
 
     def playing(self, at: float | None = None) -> bool:
@@ -281,21 +282,13 @@ class Hub:
         while total > MAX_UTTERANCE_S * client.audio_rate and len(client.audio) > 1:
             total -= len(client.audio.pop(0))
 
-    def _probe_turn_language(self, audio: np.ndarray) -> str | None:
-        """Best-effort language signal from partial audio (used only for weak Smart Turn scores)."""
-        try:
-            tr = self.engines.stt.transcribe(audio, STT_RATE)
-        except Exception:
-            log.debug("turn language probe failed", exc_info=True)
-            return None
-        return tr.language
-
     async def on_open_mic(self, client: Client, samples: np.ndarray, rate: int) -> None:
         """Always-listening: the core decides where turns start and end (VAD + Smart Turn)."""
         if client.detector is None:
             client.detector = (await self.detector_factory())()
-        client.detector.language = self.character.default_language
-        client.detector.probe_language = self._probe_turn_language
+        # What the user actually spoke last turn (STT's detection), not the character's reply language:
+        # it gates the shorter weak-score turn end to Hinglish speakers. No extra STT pass per pause.
+        client.detector.language = self.heard_language
         client.last_open_mic_at = time.monotonic()
         if rate != STT_RATE:
             samples = resample(samples, rate, STT_RATE)
@@ -422,6 +415,8 @@ class Hub:
             char = self.character
 
             async def emit(type_: str, payload: dict) -> None:
+                if type_ == "stt.final" and payload.get("language") not in (None, "unknown"):
+                    self.heard_language = payload["language"]
                 await self.broadcast(type_, payload, requester, turn_id)
 
             turn: Turn | ReplayTurn
