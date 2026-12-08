@@ -10,6 +10,25 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 - **Residual bias, stated rather than hidden:** WebAudio exposes no input timestamp. A mic-captured onset is stamped when its input block reaches the audio graph, so the measured offset reads slightly early (lips look earlier) relative to acoustic truth; the track's `latency` setting is logged as `acoustic.inputLatencyMs` when present but is not applied. For headphones use a loopback (`--mic-device=BlackHole`, matched by label); a Bluetooth headset's own mic forces macOS into HFP and changes the output path being measured, so keep the built-in input for a Bluetooth output where possible.
 - **Verification:** `src/lipsync/acoustic.test.ts` covers envelope placement, onset detection (real latency, a missed burst, a loud room, silence), clock mapping and an acoustic-onsets → mouth-frames offset; typecheck, lint, tests and `vite build` pass. **Real-device runs were not done in the implementation session** (no Rust toolchain or synced model assets there), so no speaker/headphone numbers are recorded yet. Run `pnpm -F desktop avsync` and `pnpm -F desktop avsync --mic` once per output device (built-in speakers, wired, Bluetooth) and add the means here.
 
+## 2026-12-08 — Hindi/English text normaliser before TTS (B)
+
+- **Why:** probing Kokoro's two front ends (misaki for English and romanised Hinglish, espeak-ng for Devanagari)
+  showed common Indian-conversation text read wrongly. "₹10,000" became "rupee ten, zero zero zero", the ₹ was
+  dropped in "Mujhe ₹200 chahiye" and "₹500 दे दो", "9876543210" became "nine billion…", "5 km" was "five K M",
+  "2.5 लाख" was "do . paanch" and "1/2 कप" was "ek slash do".
+- **What:** `text/normalize.normalize_for_tts` runs on each chunk just before TTS. Captions, `tts.chunk.text` and
+  history keep what she wrote. Devanagari chunks get Hindi readings, everything else English ones:
+  - money after the amount ("500 rupees" / "500 रुपये");
+  - phone numbers (10–13 digits) read digit by digit;
+  - Indian grouping as lakh/crore ("1,50,000" → "1 lakh 50000");
+  - clock times ("10 30 AM", "10 बजकर 30 मिनट");
+  - common fractions ("half", "आधा"), units after a number ("kilometres", "किलोमीटर");
+  - Hindi decimals ("ढाई", "डेढ़", "3 दशमलव 7 5"), and "#1" ("number 1", "नंबर 1").
+- **Left alone:** plain integers, ordinals, percentages and "2.5 lakh" in Latin text, because both front ends already
+  read them well (and numbers stay digits for them to read). Every rewrite was checked against the real front end.
+- **Not done:** reading romanised Hindi words with Hindi pronunciation. misaki says "Mujhe" as an English word; that
+  needs a Hinglish G2P or a Hindi-capable voice (Hima TTS, licence pending).
+
 ## 2026-12-08 — Short TTS chunks are cached; Kokoro stays on the CPU (B)
 
 - **Cache:** `engines/tts_cache.CachedTTS` wraps the real TTS (Kokoro or `say`) and keeps the audio and phoneme timings

@@ -112,7 +112,7 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
 | `hikari_core/pipeline.py` | one turn: STT → LLM stream → tags + sentences → TTS → protocol events |
 | `hikari_core/protocol.py` | **generated** Pydantic models (`scripts/gen_protocol.py`); do not edit |
 | `hikari_core/prompt.py` | system prompt: spoken-reply rules, cue-tag syntax, `persona.md` |
-| `hikari_core/text/` | streaming sentence splitter, cue-tag parser, language guess |
+| `hikari_core/text/` | streaming sentence splitter, cue-tag parser, language guess, TTS text normaliser (money, phone numbers, Indian digit grouping, units, fractions, decimals, clock times; English and Hindi readings) |
 | `hikari_core/engines/` | STT / LLM / TTS behind small interfaces (`__init__.py`), plus mock engines |
 
 ## Protocol behaviour
