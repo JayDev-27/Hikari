@@ -1,3 +1,4 @@
+import { getHitTestRegion, hasHitPixel } from "../hitTestPixels";
 import { IkiMotion, IkiPlayer } from "@ikijs/engine";
 import { loadIkiModel, StandardParameter, type IkiModel } from "@ikijs/format";
 import type { Emotion, GestureTag } from "@hikari/protocol";
@@ -82,7 +83,7 @@ export class IkiAvatar implements AvatarController {
   private springs: SpringSet;
   private pendingHit: { x: number; y: number } | null = null;
   private lastHit: string | null = null;
-  private pixel = new Uint8Array(4);
+  private pixelBlock = new Uint8Array(7 * 7 * 4);
   private destroyed = false;
 
   private constructor(private pack: CharacterPack) {
@@ -348,15 +349,11 @@ export class IkiAvatar implements AvatarController {
     this.pendingHit = null;
     const dpr = window.devicePixelRatio || 1;
     const px = Math.floor(x * dpr), py = Math.floor(this.canvas.height - y * dpr);
+    const region = getHitTestRegion(px, py, this.canvas.width, this.canvas.height);
     let hit = false;
-    for (const [dx, dy] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) {
-      const sx = px + dx, sy = py + dy;
-      if (sx < 0 || sy < 0 || sx >= this.canvas.width || sy >= this.canvas.height) continue;
-      this.gl.readPixels(sx, sy, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, this.pixel);
-      if (this.pixel[3] > 24) {
-        hit = true;
-        break;
-      }
+    if (region) {
+      this.gl.readPixels(region.x, region.y, region.width, region.height, this.gl.RGBA, this.gl.UNSIGNED_BYTE, this.pixelBlock);
+      hit = hasHitPixel(this.pixelBlock, region);
     }
     // Upper fifth of the drawn figure counts as the head (Iki models carry no hit areas).
     const area = hit ? (y < this.canvas.clientHeight * 0.22 ? "head" : "body") : null;

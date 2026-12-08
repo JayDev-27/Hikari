@@ -1,0 +1,142 @@
+"""Core configuration: CLI flags override environment variables override defaults."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_PORT = 8765
+
+# LLM providers the OpenAI-compatible adapter knows by name (base URL + default model).
+# Keys come from HIKARI_KEY_<PROVIDER> (DECISIONS 2026-11-26: the sidecar supervisor will pass Keychain keys this way).
+PROVIDERS: dict[str, dict[str, str]] = {
+    "ollama": {"base_url": "http://127.0.0.1:11434", "model": "qwen3.5:4b", "api": "ollama"},
+    "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "api": "openai"},
+    "cerebras": {"base_url": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b", "api": "openai"},
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "api": "openai",
+    },
+    "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "api": "openai"},
+}
+
+
+@dataclass
+class Config:
+    port: int = DEFAULT_PORT
+    engines: str = "auto"  # auto | mock | say  (see README)
+    # STT: hima (Hima-ASR, default, falls back to whisper if unavailable) | whisper
+    stt: str = "hima"
+    stt_model: str | None = None  # repo for the chosen engine; None = its default
+    # LLM
+    llm_provider: str = "ollama"
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = field(default=None, repr=False)
+    llm_temperature: float = 0.8
+    llm_max_tokens: int = 300
+    llm_num_ctx: int = 8192  # context size; the core drops the oldest history to fit it (prompt.fit_history)
+    history_turns: int = 12
+    # TTS
+    tts_voice_en: str = "af_heart"
+    tts_voice_hi: str = "hf_alpha"
+    tts_speed: float = 1.0
+    tts_device: str = "cpu"  # cpu | mps (Kokoro)
+    say_voice_en: str = "Samantha"
+    say_voice_hi: str = "Lekha"
+    # The app's audio output latency (device buffer, Bluetooth…), for the always-listening echo guard's playback
+    # timeline. 160 ms = measured with Bluetooth headphones on an M2 (docs/PLAN.md avsync); built-in speakers are lower.
+    output_latency_ms: float = 160.0
+    log_level: str = "INFO"
+    replay_turn: Path | None = None
+
+    @property
+    def llm(self) -> dict[str, str | None]:
+        preset = PROVIDERS.get(self.llm_provider, {"api": "openai", "base_url": "", "model": ""})
+        return {
+            "api": preset["api"],
+            "base_url": self.llm_base_url or preset["base_url"],
+            "model": self.llm_model or preset["model"],
+            "key": self.llm_api_key or os.environ.get(f"HIKARI_KEY_{self.llm_provider.upper()}"),
+        }
+
+
+def stt_engine_for(model: str | None) -> str:
+    """The STT engine when only a model is given. Before Hima-ASR became the default, HIKARI_STT_MODEL always named a
+    Whisper repo; such an override keeps working on Whisper instead of being handed to Hima-ASR."""
+    return "whisper" if model and "whisper" in model.lower() else Config.stt
+
+
+def from_env_and_args(argv: list[str] | None = None) -> Config:
+    env = os.environ
+    p = argparse.ArgumentParser(prog="hikari-core", description="Hikari core: ws://127.0.0.1:<port>/ws")
+    p.add_argument("--port", type=int, default=int(env.get("HIKARI_PORT", DEFAULT_PORT)))
+    p.add_argument(
+        "--engines",
+        choices=["auto", "mock", "say"],
+        default=env.get("HIKARI_ENGINES", "auto"),
+        help="auto: STT + LLM + Kokoro (falls back to macOS say); say: macOS say for TTS; "
+        "mock: no models at all (tests/CI)",
+    )
+    p.add_argument(
+        "--stt",
+        choices=["hima", "whisper"],
+        default=env.get("HIKARI_STT"),
+        help="hima: Hima-ASR (~0.1 s, Indic + English); whisper: mlx-whisper (~1.4 s, any language). "
+        "Default: hima, or whisper when --stt-model names a Whisper model",
+    )
+    p.add_argument(
+        "--stt-model",
+        default=env.get("HIKARI_STT_MODEL"),
+        help="model repo for the chosen --stt engine (default: Prahaladha/hima-asr-mlx-4bit or "
+        "mlx-community/whisper-large-v3-turbo-q4)",
+    )
+    p.add_argument(
+        "--llm-provider",
+        default=env.get("HIKARI_LLM_PROVIDER", Config.llm_provider),
+        help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url",
+    )
+    p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
+    p.add_argument("--llm-base-url", default=env.get("HIKARI_LLM_BASE_URL"))
+    p.add_argument(
+        "--llm-num-ctx",
+        type=int,
+        default=int(env.get("HIKARI_LLM_NUM_CTX", Config.llm_num_ctx)),
+        help="context size in tokens; the oldest history is dropped to fit it (default 8192)",
+    )
+    p.add_argument("--voice-en", default=env.get("HIKARI_VOICE_EN", Config.tts_voice_en))
+    p.add_argument("--voice-hi", default=env.get("HIKARI_VOICE_HI", Config.tts_voice_hi))
+    p.add_argument("--tts-device", choices=["cpu", "mps"], default=env.get("HIKARI_TTS_DEVICE", "cpu"))
+    p.add_argument(
+        "--output-latency-ms",
+        type=float,
+        default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
+        help="the app's audio output latency, for the always-listening echo guard (default 160)",
+    )
+    p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
+    p.add_argument(
+        "--replay-turn",
+        type=Path,
+        default=env.get("HIKARI_REPLAY_TURN"),
+        help="replay a recorded JSONL turn on each request without loading models",
+    )
+    a = p.parse_args(argv)
+    return Config(
+        port=a.port,
+        engines=a.engines,
+        stt=a.stt or stt_engine_for(a.stt_model),
+        stt_model=a.stt_model,
+        llm_provider=a.llm_provider,
+        llm_model=a.llm_model,
+        llm_base_url=a.llm_base_url,
+        llm_num_ctx=a.llm_num_ctx,
+        tts_voice_en=a.voice_en,
+        tts_voice_hi=a.voice_hi,
+        tts_device=a.tts_device,
+        output_latency_ms=a.output_latency_ms,
+        log_level=a.log_level.upper(),
+        replay_turn=a.replay_turn,
+    )

@@ -1,0 +1,150 @@
+from hikari_core.text.language import guess_language
+from hikari_core.text.sentences import SentenceSplitter
+from hikari_core.text.tags import Cue, TagParser, parse_tag
+
+
+def split_stream(text: str, step: int = 3, eager: bool = False) -> list[str]:
+    s = SentenceSplitter(eager_first=eager)
+    out: list[str] = []
+    for i in range(0, len(text), step):
+        out += s.feed(text[i : i + step])
+    return out + s.flush()
+
+
+def parse_stream(text: str, step: int = 2) -> list:
+    p = TagParser()
+    out: list = []
+    for i in range(0, len(text), step):
+        out += p.feed(text[i : i + step])
+    out += p.flush()
+    # merge adjacent text pieces for easier assertions
+    merged: list = []
+    for item in out:
+        if isinstance(item, str) and merged and isinstance(merged[-1], str):
+            merged[-1] += item
+        else:
+            merged.append(item)
+    return merged
+
+
+class TestSentences:
+    def test_english(self):
+        assert split_stream("Hi there! How are you? I'm fine.") == ["Hi there!", "How are you?", "I'm fine."]
+
+    def test_devanagari_danda(self):
+        assert split_stream("नमस्ते। आप कैसे हैं? ठीक") == ["नमस्ते।", "आप कैसे हैं?", "ठीक"]
+
+    def test_abbreviation_and_initials_dont_split(self):
+        assert split_stream("Dr. Rao met J. K. Smith today. Nice.") == ["Dr. Rao met J. K. Smith today.", "Nice."]
+
+    def test_decimal_numbers_dont_split(self):
+        assert split_stream("It costs 2.5 lakh. Okay?") == ["It costs 2.5 lakh.", "Okay?"]
+
+    def test_newline_splits(self):
+        assert split_stream("First line\nSecond line") == ["First line", "Second line"]
+
+    def test_closing_quote_stays_with_sentence(self):
+        assert split_stream('She said "wow!" Then left.') == ['She said "wow!"', "Then left."]
+
+    def test_long_sentence_is_cut_at_a_comma(self):
+        text = ("word " * 30).strip() + ", " + ("more " * 30).strip() + "."
+        parts = split_stream(text)
+        assert len(parts) == 2 and parts[0].endswith(",")
+        assert all(len(p) <= 220 for p in parts)
+
+    def test_eager_first_chunk_cuts_at_comma_once(self):
+        parts = split_stream("Aaj hum kuch special banate hain, maybe paratha, ya chicken. Theek hai?", eager=True)
+        assert parts == ["Aaj hum kuch special banate hain,", "maybe paratha, ya chicken.", "Theek hai?"]
+
+    def test_eager_first_chunk_cuts_long_unpunctuated_opening_at_a_word(self):
+        text = "So I was thinking we could go for a long walk by the river and then get dinner. Okay?"
+        parts = split_stream(text, eager=True)
+        assert parts[0] == "So I was thinking we could go for a long walk"
+        assert len(parts[0]) <= 48 and parts[1].startswith("by the river")
+        assert parts[-1] == "Okay?"
+
+    def test_eager_short_reaction_is_its_own_chunk(self):
+        assert split_stream("Oh, nice! Let's go then.", eager=True) == ["Oh, nice!", "Let's go then."]
+        first = split_stream("Hmm, let me think about that one, okay.", eager=True)[0]
+        assert first == "Hmm, let me think about that one,"
+
+    def test_eager_never_cuts_inside_numbers(self):
+        assert split_stream("That will be 10,000 rupees only. Ok.", eager=True) == [
+            "That will be 10,000 rupees only.",
+            "Ok.",
+        ]
+
+
+class TestTags:
+    def test_exact_tags_any_bracket(self):
+        assert parse_tag("[joy]") == Cue("emotion", "joy")
+        assert parse_tag("<wave>") == Cue("gesture", "wave")
+        assert parse_tag("[nod]") == Cue("gesture", "nod")
+        assert parse_tag("[shy:0.6]") == Cue("emotion", "shy", 0.6)
+        assert parse_tag("[teasing:3]") == Cue("emotion", "teasing", 1.0)
+        assert parse_tag("<head tilt>") == Cue("gesture", "head_tilt")
+
+    def test_aliases_and_unknown(self):
+        assert parse_tag("[Mischievous smile]") == Cue("emotion", "teasing")
+        assert parse_tag("<blushes>") == Cue("emotion", "shy")
+        assert parse_tag("<twirls hair>") is None
+        assert parse_tag("[1, 2]") is None
+
+    def test_stream_split_across_tokens(self):
+        out = parse_stream("[joy] Hi! <wave> Kaise ho? [teasing:0.8]")
+        assert out == [
+            Cue("emotion", "joy"),
+            " Hi! ",
+            Cue("gesture", "wave"),
+            " Kaise ho? ",
+            Cue("emotion", "teasing", 0.8),
+        ]
+
+    def test_unknown_tags_and_actions_removed(self):
+        assert parse_stream("Hello <twirls hair> *smiles* there [sighs]!") == ["Hello   there !"]
+
+    def test_think_block_removed(self):
+        assert parse_stream("<think>plan the reply</think>Hi!") == ["Hi!"]
+
+    def test_brackets_in_prose_kept(self):
+        assert parse_stream("Pick [1, 2] or 3") == ["Pick [1, 2] or 3"]
+
+    def test_unclosed_bracket_released_on_flush(self):
+        assert parse_stream("price < 5") == ["price < 5"]
+
+
+class TestLanguage:
+    def test_hima_tags(self):
+        from hikari_core.text.language import hima_language
+
+        assert hima_language("hindi", "नमस्ते हिकारी आज मौसम कैसा है") == "hi"
+        assert hima_language("hindi", "यार कल मेरी meeting है मुझे reminder चाहिए") == "hinglish"
+        assert hima_language("english", "hi how are you") == "en"
+        assert hima_language(None, "hello there friend") == "en"
+        assert hima_language("tamil", "") == "unknown"
+
+    def test_strip_foreign_words(self):
+        from hikari_core.text.language import strip_foreign_words
+
+        assert strip_foreign_words("hi சொல்லi can you remind me at 10") == "hi can you remind me at 10"
+        assert strip_foreign_words("it's fine") == "it's fine"
+        # accented Latin letters are Latin: names and loanwords stay
+        assert strip_foreign_words("a café with Beyoncé is naïve") == "a café with Beyoncé is naïve"
+        assert strip_foreign_words("hello привет नमस्ते world") == "hello world"
+
+    def test_hima_tags_across_long_utterance_windows(self):
+        """Over 30 s, each window has its own tag: an English window followed by a Hindi one is not English."""
+        from hikari_core.text.language import hima_language
+
+        mixed = "so tell me about the trip कल हम दिल्ली गए थे"
+        assert hima_language(["english", "hindi"], mixed) == "hinglish"
+        assert hima_language(["hindi", "hindi"], "नमस्ते आज मौसम अच्छा है") == "hi"
+        assert hima_language(["english", "english"], "first part second part") == "en"
+        assert hima_language(["english", None], "hello there friend") == "en"
+        assert hima_language([], "") == "unknown"
+
+    def test_scripts(self):
+        assert guess_language("नमस्ते, कैसे हो?") == "hi"
+        assert guess_language("Hello, how are you?") == "en"
+        assert guess_language("Aaj ka plan kya hai yaar?") == "hinglish"
+        assert guess_language("123 !!") == "unknown"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Quaternion, Vector3 } from "three";
-import { CLAP_OPEN, CLAP_SHUT, GESTURES, PoseSpring, envelope, fitClap, idlePose, resolveGesture, setClapTargets } from "./gestures";
+import { CLAP_OPEN, CLAP_SHUT, GESTURES, PoseSpring, envelope, fitClap, idlePose, resolveGesture, setClapTargets, window01 } from "./gestures";
 import { LIMITS, REST, addPoses, clampPose, poseToBones, type Pose } from "./pose";
 
 /**
@@ -173,8 +173,34 @@ describe("gesture helpers", () => {
   it("resolves protocol tags, motionMap aliases and stage taps", () => {
     expect(resolveGesture("wave")).toBe("wave");
     expect(resolveGesture("hello", { hello: { group: "nod" } })).toBe("nod");
+    expect(resolveGesture("bad_alias", { bad_alias: { group: "nonexistent" } })).toBeNull();
     expect(resolveGesture("tap_head")).toBe("head_pat_react");
+    expect(resolveGesture("tap_body")).toBe("wave");
     expect(resolveGesture("no_such_motion")).toBeNull();
+  });
+
+  it("window01 is zero outside the window and 1 inside", () => {
+    expect(window01(0, 0.2, 0.8)).toBe(0);
+    expect(window01(0.5, 0.2, 0.8)).toBe(1);
+    expect(window01(1, 0.2, 0.8)).toBe(0);
+  });
+
+  it("gesture face curves stay within [0, 1] and rest at 0 at both ends", () => {
+    for (const [name, g] of Object.entries(GESTURES)) {
+      if (!g.face) continue;
+      for (const t of [0, 1]) {
+        const f = g.face(t);
+        expect(f.aa ?? 0, `${name} aa at ${t}`).toBe(0);
+        expect(f.eyes ?? 0, `${name} eyes at ${t}`).toBe(0);
+      }
+      for (let t = 0; t <= 1; t += 0.05) {
+        const f = g.face(t);
+        expect(f.aa ?? 0, `${name} aa at ${t}`).toBeGreaterThanOrEqual(0);
+        expect(f.aa ?? 0, `${name} aa at ${t}`).toBeLessThanOrEqual(1);
+        expect(f.eyes ?? 0, `${name} eyes at ${t}`).toBeGreaterThanOrEqual(0);
+        expect(f.eyes ?? 0, `${name} eyes at ${t}`).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it("idle life is small: breathing and sway never move a joint more than a few degrees", () => {
@@ -191,12 +217,15 @@ describe("gesture helpers", () => {
       expect(x).toBeLessThanOrEqual(90 + 1e-6);
     }
     expect(x).toBeGreaterThan(89.5);
+    expect(s.settled({ elbowR: 90 })).toBe(true);
+    expect(s.settled({ elbowR: 0 })).toBe(false);
     // Target removed (gesture cut): it eases back rather than snapping.
     const next = s.step({}, 1 / 60).elbowR;
     expect(next).toBeGreaterThan(85);
-    // Large dt stays stable.
+    // Large dt stays stable and settles cleanly.
     const big = s.step({ elbowR: 0 }, 5);
     expect(Math.abs(big.elbowR ?? 0)).toBeLessThan(1);
+    expect(s.settled({ elbowR: 0 })).toBe(true);
   });
 });
 

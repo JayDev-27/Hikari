@@ -3,10 +3,10 @@ import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ACTIVE_KEY, activeCharacterId, setActiveCharacterId, type CharacterPack } from "../avatar/characters";
-import { deleteUserPack, importModel, listPacks, type ImportResult } from "../avatar/packs";
+import { builtinPacks, deleteUserPack, importModel, listPacks, listPacksStrict, type ImportResult } from "../avatar/packs";
 import { CharacterPreview, type PreviewHandle } from "./CharacterPreview";
 import { Subscriptions } from "../util/subscriptions";
-import { characterHue, groupPacks, initials, languageName, moveLabel, parseModelInfo, personaSection, previewMoves, rendererLabel, type ModelInfo } from "./format";
+import { characterHue, groupPacks, initials, languageName, moveLabel, parseModelInfo, personaSection, previewMoves, removeUserPackFlow, rendererLabel, type ModelInfo } from "./format";
 import { IconCheck, IconDoc, IconFolder, IconLink, IconPlay, IconPlus, IconSearch, IconTrash, IconTray, IconWarn } from "./icons";
 import "../ui/tokens.css";
 import "./studio.css";
@@ -29,13 +29,24 @@ export function Studio() {
   const [selected, setSelected] = useState<string>(activeCharacterId());
   const [active, setActive] = useState<string>(activeCharacterId());
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"import" | "delete" | null>(null);
+  const busy = busyAction !== null;
+  const opInFlight = useRef(false);
+  const packsRef = useRef<CharacterPack[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [dragging, setDragging] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<CharacterPack | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => setPacks(await listPacks()), []);
+  useEffect(() => {
+    packsRef.current = packs;
+  }, [packs]);
+
+  const refresh = useCallback(async (strict = false) => {
+    const next = await (strict ? listPacksStrict() : listPacks());
+    setPacks(next);
+    return next;
+  }, []);
   useEffect(() => {
     let live = true;
     void listPacks().then((p) => live && setPacks(p));
@@ -72,7 +83,9 @@ export function Studio() {
 
   const doImport = useCallback(
     async (src: string, slot?: CharacterPack) => {
-      setBusy(true);
+      if (opInFlight.current) return;
+      opInFlight.current = true;
+      setBusyAction("import");
       try {
         const r: ImportResult = await importModel(src, slot);
         await refresh();
@@ -81,11 +94,12 @@ export function Studio() {
         if (r.license) detail.push(`Licence: ${r.license.terms}`);
         toast({ kind: "ok", title: `Imported ${rendererLabel[r.renderer]} model as “${r.id}”.`, detail });
         // A slot that's currently active gets its new model right away.
-        if (r.id === activeCharacterId()) await emitTo("stage", "character://select", r.id);
+        if (r.id === activeCharacterId() && inTauri()) await emitTo("stage", "character://select", r.id);
       } catch (e) {
         toast({ kind: "error", title: "Couldn't import that model.", detail: [String(e)] });
       } finally {
-        setBusy(false);
+        opInFlight.current = false;
+        setBusyAction(null);
       }
     },
     [refresh, toast],
@@ -122,10 +136,53 @@ export function Studio() {
 
   const remove = async (p: CharacterPack) => {
     setConfirmDelete(null);
-    await deleteUserPack(p.id);
-    await refresh();
-    if (p.id === activeCharacterId()) await emitTo("stage", "character://select", p.id);
-    toast({ kind: "ok", title: `Removed the imported model for ${p.displayName}.` });
+    if (opInFlight.current) return;
+    opInFlight.current = true;
+    setBusyAction("delete");
+    try {
+      const outcome = await removeUserPackFlow(p.id, {
+        deletePack: deleteUserPack,
+        refreshPacks: () => refresh(true),
+        builtinPacks,
+        currentPacks: () => packsRef.current,
+        setPacks,
+        getActiveId: activeCharacterId,
+        setActiveId: (id) => {
+          setActiveCharacterId(id);
+          setActive(id);
+        },
+        isTauri: inTauri,
+        syncStage: (id) => emitTo("stage", "character://select", id),
+      });
+      if (outcome.status === "delete_failed") {
+        toast({ kind: "error", title: "Couldn't remove that model.", detail: [String(outcome.error)] });
+        return;
+      }
+      if (outcome.refreshFailed && outcome.stageSyncFailed) {
+        toast({
+          kind: "error",
+          title: `Removed the imported model for ${p.displayName}, but couldn't refresh the character list or update the desktop stage.`,
+          detail: [String(outcome.refreshError), String(outcome.stageError)],
+        });
+      } else if (outcome.refreshFailed) {
+        toast({
+          kind: "error",
+          title: `Removed the imported model for ${p.displayName}, but couldn't refresh the character list.`,
+          detail: [String(outcome.refreshError)],
+        });
+      } else if (outcome.stageSyncFailed) {
+        toast({
+          kind: "error",
+          title: `Removed the imported model for ${p.displayName}, but couldn't update the desktop stage.`,
+          detail: [String(outcome.stageError)],
+        });
+      } else {
+        toast({ kind: "ok", title: `Removed the imported model for ${p.displayName}.` });
+      }
+    } finally {
+      opInFlight.current = false;
+      setBusyAction(null);
+    }
   };
 
   // Keyboard: ↑/↓ move through the list, ⌘F searches, ⌘↩ uses the selected character.
@@ -193,7 +250,7 @@ export function Studio() {
       </main>
 
       <div className="st-toasts" role="status" aria-live="polite">
-        {busy && <div className="st-toast"><span className="st-spinner" />Importing…</div>}
+        {busyAction === "import" && <div className="st-toast"><span className="st-spinner" />Importing…</div>}
         {toasts.map((t) => (
           <div key={t.id} className={`st-toast ${t.kind}`}>
             <span className="st-toast-icon">{t.kind === "ok" ? <IconCheck /> : <IconWarn />}</span>
@@ -224,7 +281,7 @@ export function Studio() {
           <p>The model files are removed from Hikari's data folder. {confirmDelete.importSlot ? "The character stays, ready for another model." : ""}</p>
           <div className="st-sheet-actions">
             <button className="st-btn" autoFocus onClick={() => setConfirmDelete(null)}>Cancel</button>
-            <button className="st-btn st-btn-danger" onClick={() => void remove(confirmDelete)}>Delete</button>
+            <button className="st-btn st-btn-danger" disabled={busy} onClick={() => void remove(confirmDelete)}>Delete</button>
           </div>
         </Sheet>
       )}

@@ -1,5 +1,6 @@
 // CSP-safe Pixi: the app's CSP forbids eval/new Function, which Pixi v8 otherwise uses
 // to generate shader/uniform sync code. Production builds enforce the CSP (dev didn't).
+import { getHitTestRegion, hasHitPixel } from "../hitTestPixels";
 import "pixi.js/unsafe-eval";
 import { Application, Assets, extensions, loadTextures } from "pixi.js";
 import { Live2DModel, Live2DPlugin, MotionPriority } from "untitled-pixi-live2d-engine/cubism";
@@ -57,7 +58,7 @@ export class Live2DAvatar implements AvatarController {
   private look = { x: 0, y: 0 };
   private pendingHit: { x: number; y: number } | null = null;
   private lastHit: string | null = null;
-  private pixel = new Uint8Array(4);
+  private pixelBlock = new Uint8Array(7 * 7 * 4);
   private destroyed = false;
   private fullResolution = 1;
   /** Cleanup hook for things the loader attaches (e.g. ResizeObserver). */
@@ -352,14 +353,12 @@ export class Live2DAvatar implements AvatarController {
       this.setHit(null);
       return;
     }
-    // Sample a small cross so 1-px gaps (hair strands) don't flicker.
+    // Read one block instead of issuing five separate GPU readbacks.
+    const region = getHitTestRegion(px, py, gl.drawingBufferWidth, gl.drawingBufferHeight);
     let hit = false;
-    for (const [dx, dy] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) {
-      gl.readPixels(px + dx, py + dy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
-      if (this.pixel[3] > 24) {
-        hit = true;
-        break;
-      }
+    if (region) {
+      gl.readPixels(region.x, region.y, region.width, region.height, gl.RGBA, gl.UNSIGNED_BYTE, this.pixelBlock);
+      hit = hasHitPixel(this.pixelBlock, region);
     }
     if (!hit) {
       this.setHit(null);
