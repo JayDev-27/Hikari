@@ -92,6 +92,15 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
     0.01–0.41.
   - The complete Hinglish clip scores 0.11, so it waits for the 1.5 s forced end. These are synthetic voices; real
     speech decides.
+  - **Hinglish turn-taking fix (#74, #88):** a weak Smart Turn score (0.05–0.5) now ends the turn after 500 ms of
+    silence instead of 1.5 s, but only when STT heard Hinglish in the user's previous turn. Score alone can't be used:
+    unfinished speech in any language also scores 0.01–0.41. The character's `defaultLanguage` is not used either
+    (every pack sets it to `hinglish`; it is the reply language, not what the user speaks), and there is no extra STT
+    pass per pause. Measured with `scripts/bench_turn_end.py` on macOS `say` clips (Samantha/Lekha/Rishi), turn-end
+    delay in ms, main → this change: English complete 224 → 224, cut-off 1504 → 1504; Hindi complete 224 → 224,
+    cut-off 1504 → 1504; Hinglish complete "Yaar kal meri meeting hai…" 1504 → 512, "Aaj ka plan kya hai?" 224 → 224;
+    Hinglish cut-off "…mujhe" 1504 → 1504, "Aaj ka plan" 224 → 224 (Smart Turn already calls that one complete; not
+    changed here). Synthetic voices; real recordings still welcome.
 - **Found: Ollama's prompt cache misses often with `qwen3.5:4b`.** A production-sized prompt (persona plus 12
   exchanges, ~1,450 tokens) takes 75–210 ms to process on a cache hit, and **2.5–5.6 s on a miss**.
   - Misses happened in about half the turns, even for an identical prompt. With an 880-token prompt (no history),

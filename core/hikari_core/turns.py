@@ -138,6 +138,10 @@ class TurnDetector:
     start_ms: float = 96  # this much speech (3 frames) starts an utterance
     check_ms: float = 200  # silence before asking Smart Turn
     force_ms: float = 1500  # silence that ends the turn regardless
+    weak_complete_threshold: float = 0.05  # Smart Turn score above pure silence; Hinglish (~0.11) lands here
+    weak_force_ms: float = 500  # shorter forced end after a weak signal
+    weak_complete_languages: frozenset[str] = frozenset({"hinglish"})  # score alone overlaps unfinished speech
+    language: str | None = None  # what STT heard in the user's last turn; gates the weak early end
     silence_only_ms: float = 700  # endpoint without Smart Turn
     pre_roll_ms: float = 300
     min_speech_ms: float = 250  # shorter blips (a cough, a click) are dropped
@@ -151,12 +155,13 @@ class TurnDetector:
     _run_ms: float = 0.0  # consecutive speech before an utterance starts
     _silence_ms: float = 0.0
     _checked: bool = False
+    _weak_complete: bool = False
     _announced: bool = False  # speech_start has been reported for the current utterance
     _since_onset_ms: float = 0.0  # audio fed since the utterance's first speech frame
 
     def reset(self) -> None:
         self._pre, self._utt = [], []
-        self._in_speech, self._checked, self._announced = False, False, False
+        self._in_speech, self._checked, self._weak_complete, self._announced = False, False, False, False
         self._since_onset_ms = 0.0
         self._speech_ms = self._run_ms = self._silence_ms = 0.0
         reset = getattr(self.vad, "reset", None)
@@ -206,7 +211,7 @@ class TurnDetector:
         self._since_onset_ms += FRAME_MS
         if speech:
             self._speech_ms += FRAME_MS
-            self._silence_ms, self._checked = 0.0, False
+            self._silence_ms, self._checked, self._weak_complete = 0.0, False, False
             if not self._announced:
                 ev = self._announce()
                 if ev:
@@ -224,6 +229,8 @@ class TurnDetector:
             return None
         if self.is_complete is None:
             return self._end("silence") if self._silence_ms >= self.silence_only_ms else None
+        if self._weak_complete and self._silence_ms >= self.weak_force_ms:
+            return self._end("silence")
         if self._silence_ms >= self.force_ms:
             return self._end("silence")
         if self._silence_ms >= self.check_ms and not self._checked:
@@ -232,6 +239,10 @@ class TurnDetector:
             log.debug("smart-turn %.2f after %.0f ms of silence", p, self._silence_ms)
             if p > 0.5:
                 return self._end("complete")
+            # A weak score overlaps unfinished speech in any language (0.01-0.41), so it only shortens the
+            # wait when the user is speaking Hinglish (complete Hinglish scores ~0.11).
+            if self.weak_complete_threshold <= p <= 0.5 and self.language in self.weak_complete_languages:
+                self._weak_complete = True
         return None
 
     def _announce(self) -> TurnEvent | None:

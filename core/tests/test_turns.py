@@ -64,6 +64,46 @@ class TestDetector:
         ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
         assert ev[-1].kind == "turn_end" and ev[-1].reason == "silence" and ev[-1].silence_ms >= 1500
 
+    def test_weak_smart_turn_score_ends_sooner_for_hinglish(self):
+        # Hinglish-like weak score (e.g. 0.11): only with Hinglish language hint,
+        # end sooner than full force_ms. Score alone overlaps unfinished speech.
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11, language="hinglish")
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        end = ev[-1]
+        assert end.kind == "turn_end"
+        assert end.reason == "silence"
+        assert 480 <= end.silence_ms < 540
+
+    def test_weak_score_without_hinglish_language_waits_full_force(self):
+        # Same weak score, but no Hinglish language hint: unfinished speech must wait.
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11, language="en")
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        end = ev[-1]
+        assert end.kind == "turn_end"
+        assert end.reason == "silence"
+        assert end.silence_ms >= 1500
+
+    def test_weak_score_without_language_hint_waits_full_force(self):
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.11)
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        assert ev[-1].reason == "silence" and ev[-1].silence_ms >= 1500
+
+    def test_strong_smart_turn_still_ends_promptly(self):
+        # English/Hindi (> 0.5) is unaffected: ends at the check_ms pause.
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.9)
+        ev = run(d, np.concatenate([tone(1.0), silence(1.0)]))
+        end = ev[-1]
+        assert end.reason == "complete"
+        assert end.silence_ms < 300
+
+    def test_zero_smart_turn_still_forces_full_wait(self):
+        # A score of 0 still waits the full force_ms (1500 ms).
+        d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: 0.0)
+        ev = run(d, np.concatenate([tone(1.0), silence(2.0)]))
+        end = ev[-1]
+        assert end.reason == "silence"
+        assert end.silence_ms >= 1500
+
     def test_mid_sentence_pause_then_more_speech_is_one_turn(self):
         answers = iter([0.2, 0.9])  # "I want to…" (pause) "…order pizza." (pause)
         d = TurnDetector(vad=EnergyVAD(), is_complete=lambda a: next(answers))
