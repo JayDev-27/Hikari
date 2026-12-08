@@ -2,6 +2,24 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-07 — Cache-friendly history: append-only window + priming the next prefix (B)
+
+- **Problem (2026-12-03):** the history window was `history[-24:]`, sliding by one exchange every turn once a
+  conversation was long. The prompt right after the system prompt changed every time, so Ollama's prompt cache matched
+  only the system prompt and re-read ~1,400 tokens of history on every reply.
+- **Window:** `prompt.cache_window` keeps the window append-only from an anchor message (held by identity, so trims and
+  barge-in edits don't move it). Past 2 × `history_turns` messages (12 exchanges) it jumps to the newest
+  `history_turns` messages (6 exchanges), starting at a user message. Context now varies between 6 and 12 exchanges.
+- **Priming:** a jump alone costs up to ~8 s of prompt work on an M2, worse than one slide. So after every turn (and
+  after a barge-in rewrites history) the hub primes the LLM with exactly the next turn's system prompt + window, while
+  her reply plays. Turns already wait for an in-flight prime (`PRIME_WAIT_S`), so a very fast follow-up is still
+  correct, just not faster.
+- **Measured** (M2, back to back, median of 6): LLM first token 3.1–3.3 s → 0.56–0.76 s; audible 4.1–4.3 s →
+  1.8–2.2 s. Details in core/README.md. The 1.2 s target still needs TTS first-chunk time (~0.6–0.8 s) to come down
+  and the remaining cache misses (a few turns at 3.5–5.2 s) to be found.
+- **Not changed:** what is stored in history (spoken text without cue tags, user text without the language hint)
+  differs a little from what the model saw, so the last exchange is always re-read (~100 tokens). Priming covers it.
+
 ## 2026-12-04 — Record and replay completed turns (B)
 
 - A fixture is one complete turn's core WebSocket frames in JSONL, with PCM and phoneme timings intact. Capture

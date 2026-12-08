@@ -32,6 +32,28 @@ def fit_history(system: str, history: list[dict[str, str]], user: str, budget: i
     return history[start:]
 
 
+def cache_window(
+    history: list[dict[str, str]], anchor: dict[str, str] | None, max_messages: int, keep_messages: int
+) -> tuple[list[dict[str, str]], dict[str, str] | None]:
+    """The part of `history` to send, chosen so the prompt prefix stays the same from turn to turn.
+
+    A window that slides by one exchange every turn changes the prompt right after the system prompt, so a local
+    LLM's prompt cache (Ollama keeps the previous prompt's KV) only ever matches the system prompt and re-reads the
+    whole history (~2 s for ~1,400 tokens on an M2). Instead the window is append-only from `anchor` (the first message
+    sent, kept by identity, so deletions before or inside the window don't move it). When it grows past
+    `max_messages`, it jumps forward once to the newest `keep_messages`, starting at a user message: one cache miss
+    every few turns instead of every turn.
+
+    Returns the messages to send and the anchor to pass next time.
+    """
+    start = next((i for i, m in enumerate(history) if m is anchor), 0) if anchor is not None else 0
+    if len(history) - start > max_messages:
+        start = max(0, len(history) - keep_messages)
+    while start < len(history) and history[start]["role"] != "user":
+        start += 1  # never open with a reply whose question isn't there
+    return history[start:], (history[start] if start < len(history) else None)
+
+
 def _unit_length(history: list[dict[str, str]], i: int) -> int:
     """How many messages the oldest unit at `i` spans: 2 for a verified user→assistant pair, otherwise 1.
 

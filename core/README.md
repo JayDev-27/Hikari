@@ -166,30 +166,32 @@ Two columns matter, both counted from the end of speech (or the end of typing):
   WebSocket delivery and WebAudio scheduling (a few ms) are not included.
 
 Each turn uses a production-sized prompt: a real persona (`--character`, default `hiyori`) and a full conversation
-history (`--history`, default 12 exchanges, the core's maximum). Each call adds one new exchange, and the oldest
-falls out of the capped window, as in a long real conversation. So only the system prompt stays a fixed prefix that
-Ollama's prompt cache can reuse.
+history (`--history`, default 12 exchanges, the core's maximum). Each call adds one new exchange, and the window is
+picked exactly as the hub picks it, so Ollama's prompt cache hits and misses as it would in the app. Between turns,
+untimed, the next prompt is primed, as the hub does while her reply plays (`--no-prime` skips that).
 
-M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, persona hiyori with a full 12-exchange window, median
-of 3 runs (2026-12-03):
+**History and the prompt cache.** Ollama keeps the previous prompt's KV cache and reuses the longest matching prefix.
+The window is append-only from its first message and, once it passes 12 exchanges, jumps forward to the newest 6
+(`prompt.cache_window`). After every turn the hub primes the LLM with exactly the next turn's prefix
+(`Hub.prime_llm`), so the next reply only has to read the new user message, and a jump (up to ~8 s of prompt work on
+an M2) is paid while her reply plays. A turn that starts while priming is still running waits for it. Before this
+(2026-12-03), the window slid by one exchange every turn, so only the system prompt was ever cached.
 
-| Case | STT | LLM first token | first sentence | in core | **audible (+160 ms)** |
-|---|---:|---:|---:|---:|---:|
-| voice, English | 0.37 s | 2.54 s | 2.73 s | 3.31 s | **3.47 s** |
-| voice, Hindi | 0.21 s | 2.34 s | 2.55 s | 3.16 s | **3.32 s** |
-| voice, Hinglish | 0.22 s | 2.53 s | 2.78 s | 3.34 s | **3.50 s** |
-| text, English | — | 2.18 s | 2.77 s | 3.83 s | **3.99 s** |
-| text, Hinglish | — | 2.17 s | 2.57 s | 3.35 s | **3.51 s** |
+M2 16 GB, warm models, Hima-ASR + local `qwen3.5:4b` + Kokoro, persona hiyori, a conversation past the full window,
+median of 6 runs, old and new back to back on the same machine (2026-12-07):
 
-**The 1.2 s target is not met.** The LLM's prompt processing decides it:
-- **Full window:** once the window is full, the history right after the system prompt changes every turn. Ollama
-  then processes the whole ~1,400-token history again, taking ~2.0–2.5 s, and 5.5–5.9 s on full cache misses.
-- **Shorter conversations:** while the window is still filling up, the old history stays a stable prefix and that
-  step takes ~0.3–0.5 s.
-- **Fix to try:** keep history append-only between summaries instead of sliding it every turn, so the prefix stays
-  stable.
-- **Earlier figures were optimistic:** the 1.0–1.4 s figures from 2026-12-02 came from runs that replayed identical
-  prompts. DECISIONS 2026-12-03 has the details.
+| Case | STT | LLM first token | first sentence | in core | **audible (+160 ms)** | before (sliding window) |
+|---|---:|---:|---:|---:|---:|---:|
+| voice, English | 0.28 s | 0.76 s | 1.19 s | 1.90 s | **2.06 s** | 4.32 s |
+| text, English | — | 0.56 s | 1.19 s | 2.05 s | **2.21 s** | 4.26 s |
+| text, Hinglish | — | 0.72 s | 1.02 s | 1.65 s | **1.81 s** | 4.08 s |
+
+**The 1.2 s target is still not met**, but the LLM is no longer most of it:
+- **LLM first token** is now ~0.6–0.8 s (was ~3.1–3.3 s). Generating the first sentence adds ~0.3–0.6 s.
+- **TTS** of the first chunk takes ~0.6–0.8 s, now the biggest single stage left.
+- **Spread:** most turns land at 1.1–2.5 s; a few took 3.5–5.2 s, so some prompts still miss the cache.
+- These numbers swing a lot with load on the Mac: with other heavy work running (load average 12–17) the same runs
+  took 2.5–6 s new and 8–14 s old.
 
 At the end of M0 the in-core times were 4.5–6.5 s for voice and 3.5–4.5 s for text. DECISIONS 2026-12-02 lists each
 change. With `--stt whisper`, voice turns take about 1.3 s longer.

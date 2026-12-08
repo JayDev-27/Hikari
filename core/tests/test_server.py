@@ -143,6 +143,27 @@ def test_push_to_talk_turn(assert_valid):
     assert any(f["type"] == "tts.chunk" for f in frames)
 
 
+def test_silent_ptt_release_does_not_start_turn(assert_valid):
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("turn.end", {"reason": "push_to_talk"}))
+        ws.send_json(env("memory.query", {"q": "x"}, id="ping"))
+        frames = []
+        while True:
+            f = ws.receive_json()
+            frames.append(f)
+            if f.get("replyTo") == "ping":
+                break
+    assert_valid(frames)
+    types = [f["type"] for f in frames]
+    assert "turn.start" not in types
+    assert "tts.chunk" not in types
+    assert "stt.final" not in types
+    assert frames[-1]["type"] == "memory.results"
+    assert llm.calls == []
+
+
 def test_too_short_utterance_is_ignored_and_open_mic_audio_too():
     client, llm = make_client()
     with client.websocket_connect("/ws") as ws:
@@ -276,7 +297,7 @@ def test_first_turn_after_character_switch_waits_for_priming():
     order: list[str] = []
 
     class SlowPrimeLLM(RecordingLLM):
-        async def prime(self, system: str) -> None:
+        async def prime(self, system: str, history=None) -> None:
             order.append("prime start")
             await asyncio.sleep(0.3)
             order.append("prime done")
@@ -292,12 +313,12 @@ def test_first_turn_after_character_switch_waits_for_priming():
         ws.send_json(env("character.select", {"id": "mao", "displayName": "Mao", "persona": "# Mao"}))
         ws.send_json(env("text.in", {"text": "echo: hi"}))
         until_done(ws)
-    assert order == ["prime start", "prime done", "turn request"]
+    assert order[:3] == ["prime start", "prime done", "turn request"]  # then the next turn is primed
 
 
 def test_a_failing_prime_never_blocks_or_breaks_the_turn():
     class BrokenPrimeLLM(RecordingLLM):
-        async def prime(self, system: str) -> None:
+        async def prime(self, system: str, history=None) -> None:
             raise RuntimeError("ollama down")
 
     client, llm = make_client(llm=BrokenPrimeLLM())
@@ -315,7 +336,7 @@ def test_character_select_primes_the_llm_prompt_cache():
             super().__init__()
             self.primed: list[str] = []
 
-        async def prime(self, system: str) -> None:
+        async def prime(self, system: str, history=None) -> None:
             self.primed.append(system)
 
     llm = PrimingLLM()
@@ -327,6 +348,32 @@ def test_character_select_primes_the_llm_prompt_cache():
         until_done(ws)
     assert llm.primed and "You are Mao" in llm.primed[-1]
     assert llm.primed[-1] == llm.calls[-1][0]["content"]  # exactly the prompt the turn then used
+
+
+def test_after_each_turn_the_next_turns_prefix_is_primed():
+    """After a turn, the LLM is primed with exactly the system prompt + history the next turn sends, so a window jump
+    is paid while her reply plays rather than when the user speaks next."""
+
+    class PrimingLLM(RecordingLLM):
+        def __init__(self):
+            super().__init__()
+            self.primed: list[list[dict]] = []
+
+        async def prime(self, system: str, history=None) -> None:
+            self.primed.append([{"role": "system", "content": system}, *(history or [])])
+
+    llm = PrimingLLM()
+    client, _ = make_client(llm=llm)
+    n = Config().history_turns
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        for i in range(n + 2):  # far enough to cross a window jump
+            ws.send_json(env("text.in", {"text": f"echo: Reply {i}."}))
+            until_done(ws)
+            ws.send_json(env("memory.query", {"q": "x"}, id=f"sync{i}"))  # let the prime task run
+            assert ws.receive_json()["replyTo"] == f"sync{i}"
+    for i, call in enumerate(llm.calls[1:], 1):
+        assert call[:-1] in llm.primed, f"turn {i}'s prefix was never primed"
 
 
 def test_zero_intensity_cue_is_kept(assert_valid):
@@ -480,6 +527,67 @@ def test_long_conversation_is_trimmed_before_it_reaches_the_llm():
     last = llm.calls[-1]
     assert last[0]["role"] == "system" and last[-1]["content"].startswith("echo: reply 7")
     assert len(last) < 2 + 2 * 7  # some of the 7 earlier exchanges were dropped to fit 1,200 prompt tokens
+
+
+def _exchanges(n: int, start: int = 0) -> list[dict]:
+    out = []
+    for i in range(start, start + n):
+        out += [{"role": "user", "content": f"u{i}"}, {"role": "assistant", "content": f"a{i}"}]
+    return out
+
+
+def test_cache_window_is_append_only_until_it_jumps():
+    from hikari_core.prompt import cache_window
+
+    history = _exchanges(3)
+    window, anchor = cache_window(history, None, max_messages=8, keep_messages=4)
+    assert window == history and anchor is history[0]
+    history += _exchanges(1, 3)  # 8 messages: still fits, same start
+    window, anchor = cache_window(history, anchor, 8, 4)
+    assert window == history and anchor is history[0]
+    history += _exchanges(1, 4)  # 10 > 8: jump to the newest 4
+    window, anchor = cache_window(history, anchor, 8, 4)
+    assert [m["content"] for m in window] == ["u3", "a3", "u4", "a4"] and anchor is window[0]
+    history += _exchanges(1, 5)  # append-only again from the new start
+    window, anchor = cache_window(history, anchor, 8, 4)
+    assert [m["content"] for m in window] == ["u3", "a3", "u4", "a4", "u5", "a5"]
+
+
+def test_cache_window_survives_deletions_and_starts_at_a_user_message():
+    from hikari_core.prompt import cache_window
+
+    history = _exchanges(4)
+    _, anchor = cache_window(history, None, 8, 4)
+    assert anchor is history[0]
+    history.pop(0)  # the anchor itself was trimmed away: start from the first question left
+    window, anchor = cache_window(history, anchor, 8, 4)
+    assert window == history[1:] and anchor is history[1]
+    del history[:1]  # trimmed in front of the anchor: it doesn't move
+    history[:0] = [{"role": "user", "content": "old"}]
+    window, _ = cache_window(history, anchor, 8, 4)
+    assert window[0] is anchor
+    # a lone user message (a failed turn) shifts the pairs, so the newest 4 would start at an assistant reply
+    history = [*_exchanges(6), {"role": "user", "content": "failed"}]
+    window, _ = cache_window(history, history[0], 8, 4)
+    assert [m["content"] for m in window] == ["u5", "a5", "failed"]
+
+
+def test_prompt_prefix_stays_stable_between_window_jumps():
+    """Once a conversation is longer than the window, the history sent must not slide every turn: each prompt
+    should extend the previous one (so Ollama's prompt cache matches), except at the occasional jump."""
+    client, llm = make_client()
+    turns = 30
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        for i in range(turns):
+            ws.send_json(env("text.in", {"text": f"echo: Reply {i}."}))
+            until_done(ws)
+    n = Config().history_turns
+    prompts = [call[:-1] for call in llm.calls]  # without the new user message
+    jumps = sum(1 for a, b in zip(prompts, prompts[1:], strict=False) if b[: len(a)] != a)
+    assert 1 <= jumps <= turns // (n // 2), f"{jumps} prefix changes in {turns} turns"
+    assert all(len(p) - 1 <= 2 * n for p in prompts)  # never more than the window allows
+    assert len(prompts[-1]) - 1 >= n  # still a real amount of context
 
 
 def test_stt_language_drives_the_reply_hint():

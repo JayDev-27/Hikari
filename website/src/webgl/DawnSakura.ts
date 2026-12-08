@@ -168,6 +168,7 @@ export class DawnSakura {
   private pointer = new THREE.Vector2();
   private look = new THREE.Vector2();
   private raf = 0;
+  private lastFrame = 0;
   private running = false;
   private visible = true;
   private t0 = performance.now();
@@ -191,7 +192,7 @@ export class DawnSakura {
     // Sky.
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX,
-      fragmentShader: SKY_FRAGMENT,
+      fragmentShader: opts.compact ? SKY_FRAGMENT.replace('i < 6; i++', 'i < 4; i++') : SKY_FRAGMENT,
       uniforms: {
         uTime: { value: 0 }, uRise: { value: 0 }, uWhite: { value: 0 }, uAspect: { value: 1 },
         uHalo: { value: new THREE.Vector2(0.5, 0.5) }, uHaloSize: { value: 0.5 },
@@ -280,7 +281,7 @@ export class DawnSakura {
   resize(): void {
     this.width = this.canvas.clientWidth || window.innerWidth;
     this.height = this.canvas.clientHeight || window.innerHeight;
-    const cap = this.opts.compact ? 1.5 : 1.75;
+    const cap = this.opts.compact ? 1.15 : 1.75;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(2_600_000 / (this.width * this.height))));
     this.renderer.setSize(this.width, this.height, false);
     this.fluid?.resize(this.width, this.height, this.renderer.getPixelRatio());
@@ -298,6 +299,11 @@ export class DawnSakura {
   private loop = (now: number) => {
     this.raf = 0;
     if (!this.running || !this.visible) return;
+    if (this.opts.compact && now - this.lastFrame < 1000 / 30) {
+      this.raf = requestAnimationFrame(this.loop);
+      return;
+    }
+    this.lastFrame = now;
     this.render(now);
     this.raf = requestAnimationFrame(this.loop);
   };
