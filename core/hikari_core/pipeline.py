@@ -21,6 +21,7 @@ from .engines import Engines
 from .engines.llm import LLMError
 from .prompt import fit_history
 from .text.language import guess_language, has_devanagari
+from .text.normalize import normalize_for_tts
 from .text.sentences import SentenceSplitter
 from .text.tags import Cue, TagParser
 
@@ -202,7 +203,8 @@ class Turn:
                 if not text:
                     carried += [c for c, _ in placed]
                     continue
-                speech = await asyncio.to_thread(self.engines.tts.synthesize, text, user_lang)
+                # She is captioned with what she wrote and spoken with what TTS reads correctly ("₹500" → "500 rupees").
+                speech = await asyncio.to_thread(self.engines.tts.synthesize, normalize_for_tts(text), user_lang)
                 if len(speech.samples) == 0:
                     continue
                 speech.samples, speech.phonemes = trim_silence(speech.samples, speech.rate, speech.phonemes)
