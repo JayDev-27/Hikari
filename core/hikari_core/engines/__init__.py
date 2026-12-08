@@ -101,4 +101,6 @@ def build(cfg) -> Engines:  # cfg: Config (import cycle-free)
             tts = KokoroTTS(cfg.tts_voice_en, cfg.tts_voice_hi, cfg.tts_speed, cfg.tts_device)
         except ImportError as e:
             log.warning("Kokoro TTS unavailable (%s); using macOS say", e)
-    return Engines(stt=stt, llm=llm, tts=tts)
+    from .tts_cache import CachedTTS
+
+    return Engines(stt=stt, llm=llm, tts=CachedTTS(tts) if cfg.tts_cache else tts)
