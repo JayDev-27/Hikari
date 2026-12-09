@@ -6,6 +6,7 @@ mod onboarding;
 mod packs;
 mod permissions;
 mod presence;
+mod profile_photo;
 mod secrets;
 mod settings_store;
 mod stage;
@@ -64,6 +65,10 @@ pub fn run() {
             secrets::secret_delete,
             settings_store::settings_load,
             settings_store::settings_save,
+            profile_photo::profile_photo_set,
+            profile_photo::profile_photo_clear,
+            profile_photo::profile_photo_read,
+            profile_photo::whatsapp_set_photo,
             sysmem::memory_stats,
             onboarding::onboarding_open,
             onboarding::onboarding_finish,

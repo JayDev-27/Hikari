@@ -5,6 +5,7 @@ import { Subscriptions } from "../util/subscriptions";
 import { ACTIVE_KEY, activeCharacterId } from "../avatar/characters";
 import { builtinPacks } from "../avatar/packs";
 import { characterHue, initials } from "../studio/format";
+import { useHerPhoto } from "../settings/profilePhoto";
 import "../ui/tokens.css";
 import "./chat.css";
 
@@ -46,7 +47,9 @@ function useActiveCharacter() {
     return () => window.removeEventListener("storage", sync);
   }, []);
   const pack = useMemo(() => builtinPacks().find((p) => p.id === id), [id]);
-  return { id, name: pack?.displayName ?? "Hikari", avatar: pack?.avatarUrl };
+  // Her DP from Settings, else the pack's portrait.
+  const avatar = useHerPhoto(pack?.avatarUrl);
+  return { id, name: pack?.displayName ?? "Hikari", avatar };
 }
 
 /**
