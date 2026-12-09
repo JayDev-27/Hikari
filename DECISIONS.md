@@ -2,6 +2,41 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-09 — Messaging bridge: WhatsApp (Cloud API) and Telegram (B)
+
+- **What:** `hikari-bridge` (`core/hikari_core/bridges/`, `pnpm bridge`) lets the owner chat with her from a phone.
+  It is a separate process and a plain protocol client of the core (`hello {role: "console"}`): text → `text.in`,
+  a voice note → push-to-talk `audio.in.chunk`s + `turn.end`. The reply is the `tts.chunk.text` sentences (exactly what
+  the core keeps in its history), with the `llm.token` text as a fallback if TTS produced nothing. For a voice note,
+  her `tts.chunk` PCM also goes back as an OGG/Opus voice note (ffmpeg). **No protocol change.**
+- **WhatsApp:** the official Business Cloud API only. The webhook (`127.0.0.1:8780/whatsapp/webhook`, exposed through
+  a tunnel) answers Meta's `hub.verify_token` check. It rejects a POST without a valid `X-Hub-Signature-256` (HMAC
+  of the raw body with the app secret) with 401. Messages for another phone number id, from numbers outside
+  `HIKARI_WHATSAPP_ALLOW`, or already seen (Meta retries) are dropped after a 200, so Meta doesn't retry them.
+  Unofficial WhatsApp Web libraries (Baileys, whatsapp-web.js) break
+  WhatsApp's terms and risk a ban. They are documented as a possible opt-in, not shipped.
+- **Telegram:** Bot API `getUpdates` long polling, so nothing is exposed. Only chat ids in `HIKARI_TELEGRAM_ALLOW`
+  get an answer, and other chats' ids are logged so the owner can find their own.
+- **Fail closed:** a platform with a token but an empty allowlist (or, for WhatsApp, no app secret or verify token)
+  refuses to start. Secrets are read only from the environment or `core/.env` (git-ignored, never overriding the
+  shell), never from flags. httpx's request logging is off because Telegram URLs contain the token, and Telegram
+  errors are redacted.
+- **History: shared, not per chat.** The core has one user and one history per character, and the bridge only
+  allows the owner. So WhatsApp, Telegram and the desktop app are one conversation: she remembers across them, and
+  no second history or store is needed. The cost: the core sends each turn to `ui` clients too, so an open desktop
+  app also speaks phone replies aloud, and a phone turn interrupts a reply she is speaking at the desk (and the
+  other way round; the phone then gets what she said up to there). Turns are serialised in the bridge (FIFO), so
+  messages from both platforms never cut each other off. For separate, silent phone chats, run a second core
+  (`--port 8766`) and set `HIKARI_CORE_URL`. Per-chat histories or a silent/"remote" client role would need a
+  protocol change (`Hello.role`, a broadcast filter). Left for later, if the shared model turns out wrong in use.
+- **One WebSocket per turn:** the bridge connects, says hello, runs one turn and closes. That needs no reconnect
+  logic across core restarts, and costs about a millisecond on loopback.
+- **Verification:** `tests/test_bridges.py` (28 tests) runs a real in-process core with mock engines on a loopback
+  port; WhatsApp and Telegram are `httpx.MockTransport` fakes. It covers webhook verification, signature rejection
+  (missing, forged, wrong secret), allowlist rejection on both platforms, text and voice-note round trips, retry
+  dedup, ordering, core-down notice, token redaction and the ffmpeg codec (when ffmpeg is installed). **Not tested
+  against the real Meta or Telegram services** (no accounts in the implementation session).
+
 ## 2026-12-08 — Acoustic A/V sync measurement (#28) (A)
 
 - **What:** `pnpm -F desktop avsync --mic` runs the same calibrated 10-burst turn, but "heard" now comes from the microphone — or a loopback device, which is just another audio input. The probe opens a raw capture stream on the stage's own AudioContext with echo cancellation, noise suppression and AGC **off**: WebKit's canceller removes audio this WebView plays (see `src/audio/capture.ts` and the 2026-11-20 capture note), so leaving it on would erase the test signal.

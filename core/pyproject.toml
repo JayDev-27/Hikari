@@ -7,7 +7,7 @@ license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.32",
+    "uvicorn[standard]>=0.32",  # also brings `websockets`, hikari-bridge's client of the core
     "pydantic>=2.9",
     "httpx>=0.27",
     "numpy>=1.26",
@@ -27,6 +27,7 @@ speech = [
 
 [project.scripts]
 hikari-core = "hikari_core.__main__:main"
+hikari-bridge = "hikari_core.bridges.__main__:main"
 
 [dependency-groups]
 dev = [

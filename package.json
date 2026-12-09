@@ -7,6 +7,7 @@
     "check:protocol": "pnpm -F @hikari/protocol check",
     "dev": "pnpm -F desktop tauri dev",
     "core": "uv --directory core run hikari-core",
+    "bridge": "uv --directory core run hikari-bridge",
     "build": "pnpm -F desktop tauri build",
     "lint": "pnpm -F desktop lint",
     "typecheck": "pnpm -F desktop typecheck"

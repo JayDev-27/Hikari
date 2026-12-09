@@ -91,6 +91,105 @@ Each flag can also be set with an environment variable.
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |
 | `--log-level` | `HIKARI_LOG_LEVEL` | `INFO` |
 
+## Messaging bridge (WhatsApp, Telegram)
+
+`hikari-bridge` lets you chat with her from your phone. It is a separate process and a protocol client of the
+running core, like the protocol console: a phone message becomes a `text.in` on `ws://127.0.0.1:8765/ws`, a voice note
+becomes push-to-talk audio, and the sentences she says go back to the chat as text (and, for a voice note, as a voice
+note). Only the numbers / chat ids on the allowlist get an answer; everyone else is ignored and logged.
+
+```bash
+pnpm core                                # the core, as usual (any engines)
+cp core/.env.example core/.env           # fill in the tokens (core/.env is git-ignored)
+pnpm bridge                              # = cd core && uv run hikari-bridge
+```
+
+A platform starts when its token is set. Tokens and the app secret are read only from the environment (or
+`core/.env`, which the bridge loads without overriding your shell; `HIKARI_ENV_FILE` picks another file), so they
+never appear in `ps`. Voice notes need `ffmpeg` (`brew install ffmpeg`). Without it the bridge still chats in text.
+
+Good to know:
+
+- **One conversation.** The bridge shares the core's history (one per character, DECISIONS 2026-12-09). She
+  remembers on WhatsApp what you told her at the desk, and the other way round. Turns are answered one at a time,
+  in order. A phone turn interrupts a reply she is speaking in the app, and pressing push-to-talk interrupts a phone
+  turn. The phone then gets what she said up to that point.
+- **The app speaks phone replies.** The core sends every turn to the desktop app too, so if the app is open she
+  also says the reply out loud on the Mac. For separate, silent phone chats, run a second core and point the bridge at
+  it: `uv --directory core run hikari-core --port 8766 --engines say` and `HIKARI_CORE_URL=ws://127.0.0.1:8766/ws`.
+- The Mac has to be awake and online. Telegram keeps messages until the bridge polls again. Meta retries a webhook
+  for a while, and a retry is answered only once.
+- Voice notes over a minute are cut to their last 60 s (the core's push-to-talk limit).
+
+### Telegram (easiest: no public URL)
+
+1. In Telegram, open **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Put the token it
+   gives you in `HIKARI_TELEGRAM_TOKEN`.
+2. Start `pnpm bridge` and send your bot any message. The bridge logs
+   `ignored a message from chat 123456789 … not in HIKARI_TELEGRAM_ALLOW`. Put that id in `HIKARI_TELEGRAM_ALLOW`
+   and restart the bridge.
+3. Talk to her. Optional: in BotFather, `/setjoingroups` → Disable, so no one can add the bot to a group.
+
+The bridge long-polls `getUpdates`, so nothing on the Mac is exposed to the internet.
+
+### WhatsApp (official Cloud API)
+
+The bridge uses Meta's [WhatsApp Business Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api), not
+an unofficial WhatsApp Web client. Meta delivers messages to a webhook, so the Mac needs a public HTTPS URL (a
+tunnel).
+
+1. **Meta app and test number.** Go to [developers.facebook.com](https://developers.facebook.com/apps) → Create
+   app, choose the WhatsApp use case ("Connect with customers through WhatsApp"), and create or pick a business
+   portfolio. Under **WhatsApp → API Setup** Meta gives you a free test number:
+   - copy the **Phone number ID** → `HIKARI_WHATSAPP_PHONE_NUMBER_ID`;
+   - **Generate access token** (valid 24 h) → `HIKARI_WHATSAPP_TOKEN`;
+   - under "To", add your own WhatsApp number and confirm it with the code Meta sends. A test number can only
+     message up to 5 verified numbers. Your number, digits only with country code, goes in `HIKARI_WHATSAPP_ALLOW`.
+2. **App secret.** App settings → Basic → App secret → `HIKARI_WHATSAPP_APP_SECRET`. The bridge rejects any
+   webhook call whose `X-Hub-Signature-256` isn't signed with it.
+3. **Verify token.** Make up a random string (`openssl rand -hex 16`) → `HIKARI_WHATSAPP_VERIFY_TOKEN`.
+4. **Start the bridge and a tunnel** to `http://127.0.0.1:8780` (`HIKARI_WHATSAPP_PORT`):
+
+   ```bash
+   pnpm bridge
+   brew install cloudflared && cloudflared tunnel --url http://127.0.0.1:8780   # prints https://<random>.trycloudflare.com
+   # or: brew install ngrok && ngrok http 8780
+   ```
+
+   A quick tunnel gets a new URL on every start. For a URL that stays the same, use a
+   [named Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) on
+   your own domain, or an ngrok static domain. Only `/whatsapp/webhook` does anything. Every POST must carry Meta's
+   signature, and only allowlisted senders get a reply.
+5. **Webhook.** WhatsApp → Configuration → Webhook → Edit. Set the callback URL to
+   `https://<tunnel>/whatsapp/webhook` and the verify token to the one from step 3, then Verify and save. Under
+   Webhook fields, **subscribe to `messages`**.
+6. Message the test number from your phone. She answers with text, and with a voice note for a voice note. You have
+   to write first: WhatsApp only allows free-form replies within 24 h of your last message, and the bridge only ever
+   replies.
+
+**A token that doesn't expire:** Business settings → Users → System users → Add (Admin). Assign the app and the
+WhatsApp account to it, then Generate token with `whatsapp_business_messaging` and `whatsapp_business_management`,
+set to never expire. Put it in `HIKARI_WHATSAPP_TOKEN`. To use your own number instead of the test number, add it
+under WhatsApp → API Setup. A personal number moved to the Cloud API generally can't be used in the regular
+WhatsApp app any more, so give her a spare number.
+
+**Not used: unofficial WhatsApp Web libraries** (Baileys, whatsapp-web.js). They pair with your personal account by
+QR code and need no tunnel, but they break WhatsApp's terms of service and the account can be banned. If you accept
+that risk, they could run as a separate opt-in bridge that speaks the same protocol. This repo doesn't ship one.
+
+| Flag | Env | Default |
+|---|---|---|
+| `--core-url` | `HIKARI_CORE_URL` | `ws://127.0.0.1:8765/ws` |
+| `--voice-replies` | `HIKARI_BRIDGE_VOICE_REPLIES` | `mirror` (a voice note gets a voice note back, plus the text); `always`; `off` |
+| — | `HIKARI_TELEGRAM_TOKEN` | Telegram off |
+| `--telegram-allow` | `HIKARI_TELEGRAM_ALLOW` | required: allowed chat ids, comma separated |
+| — | `HIKARI_WHATSAPP_TOKEN`, `HIKARI_WHATSAPP_APP_SECRET`, `HIKARI_WHATSAPP_VERIFY_TOKEN` | WhatsApp off |
+| `--whatsapp-phone-number-id` | `HIKARI_WHATSAPP_PHONE_NUMBER_ID` | required with WhatsApp |
+| `--whatsapp-allow` | `HIKARI_WHATSAPP_ALLOW` | required: allowed numbers with country code (`+`, spaces and dashes are ignored) |
+| `--whatsapp-port` | `HIKARI_WHATSAPP_PORT` | `8780` (the webhook listens on 127.0.0.1 only) |
+| `--whatsapp-graph-version` | `HIKARI_WHATSAPP_GRAPH_VERSION` | `v23.0` |
+| `--no-whatsapp` / `--no-telegram` | — | start only one platform while both tokens are set |
+
 ## Tests
 
 ```bash
@@ -114,6 +213,7 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
 | `hikari_core/prompt.py` | system prompt: spoken-reply rules, cue-tag syntax, `persona.md` |
 | `hikari_core/text/` | streaming sentence splitter, cue-tag parser, language guess, TTS text normaliser (money, phone numbers, Indian digit grouping, units, fractions, decimals, clock times; English and Hindi readings) |
 | `hikari_core/engines/` | STT / LLM / TTS behind small interfaces (`__init__.py`), plus mock engines |
+| `hikari_core/bridges/` | `hikari-bridge`: core client, WhatsApp Cloud API webhook, Telegram long polling, ffmpeg voice notes |
 
 ## Protocol behaviour
 

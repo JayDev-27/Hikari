@@ -15,6 +15,11 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Secrets (hikari-bridge tokens): only the example is committed
+.env
+.env.*
+!.env.example
+
 # Iki character workdirs (generated parts, layers, renders)
 characters/*/iki-char/
 
