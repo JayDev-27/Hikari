@@ -538,3 +538,26 @@ async def test_reze_avatar_becomes_a_square_jpeg():
 
     jpeg = await profile_jpeg(DEFAULT_PHOTO.read_bytes())
     assert jpeg[:2] == b"\xff\xd8" and len(jpeg) > 10_000
+
+
+async def test_whatsapp_logs_failed_deliveries(core, caplog):
+    url, llm, _ = core
+    status = {"status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]}
+    body = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "field": "messages",
+                            "value": {"metadata": {"phone_number_id": PHONE_ID}, "statuses": [status]},
+                        }
+                    ]
+                }
+            ]
+        }
+    ).encode()
+    with caplog.at_level(logging.WARNING, "hikari.bridge.whatsapp"):
+        r = await post_webhook(whatsapp(FakeAPI(), url), body, sign(body))
+    assert r.status_code == 200 and not llm.calls
+    assert "131047: Re-engagement message" in caplog.text

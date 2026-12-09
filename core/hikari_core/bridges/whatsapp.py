@@ -149,7 +149,8 @@ class WhatsAppChannel:
     # ---------- receiving ----------
 
     def messages(self, payload: dict) -> list[dict]:
-        """The incoming messages in a webhook body that are for our number (status updates are ignored)."""
+        """The incoming messages in a webhook body that are for our number. Delivery reports for her replies are only
+        logged: a failed one says why WhatsApp didn't deliver it (e.g. the 24 h window closed)."""
         out = []
         for entry in payload.get("entry") or []:
             for change in entry.get("changes") or []:
@@ -159,6 +160,12 @@ class WhatsAppChannel:
                 if (value.get("metadata") or {}).get("phone_number_id") != self.cfg.phone_number_id:
                     continue  # another number on the same business account
                 out += value.get("messages") or []
+                for st in value.get("statuses") or []:
+                    if st.get("status") == "failed":
+                        errors = "; ".join(f"{e.get('code')}: {e.get('title')}" for e in st.get("errors") or [])
+                        log.warning("WhatsApp didn't deliver a reply: %s", errors or "no reason given")
+                    else:
+                        log.debug("reply %s", st.get("status"))
         return out
 
     async def on_message(self, msg: dict) -> None:
