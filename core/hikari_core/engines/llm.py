@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import AsyncIterator
 
 import httpx
@@ -16,12 +17,29 @@ log = logging.getLogger("hikari.llm")
 
 
 class LLMError(RuntimeError):
-    pass
+    """A provider failed. `status` is the HTTP status when there was one, `retry_after` its Retry-After in seconds
+    (the router benches by them)."""
+
+    def __init__(self, message: str, status: int | None = None, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _http_error(name: str, r: httpx.Response, body: bytes) -> LLMError:
+    try:
+        retry = float(r.headers.get("retry-after", ""))
+    except ValueError:
+        retry = None
+    detail = body.decode(errors="replace")[:300]
+    return LLMError(f"{name} {r.status_code}: {detail}", status=r.status_code, retry_after=retry)
 
 
 class OllamaLLM:
     def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int, num_ctx: int = 8192) -> None:
         self.name = "ollama"
+        # A trailing assistant message is continued, not answered (the router finishes a cut-off reply this way).
+        self.continues_prefill = True
         self.base_url = base_url.rstrip("/")
         self.model = model
         # Ollama's default context for some models is 64k+, which costs memory on an 8–16 GB Mac for nothing. The
@@ -41,8 +59,7 @@ class OllamaLLM:
             async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=3.0)) as client:
                 async with client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
                     if r.status_code != 200:
-                        detail = (await r.aread()).decode(errors="replace")[:300]
-                        raise LLMError(f"ollama {r.status_code}: {detail}")
+                        raise _http_error("ollama", r, await r.aread())
                     async for line in r.aiter_lines():
                         if not line.strip():
                             continue
@@ -63,6 +80,8 @@ class OllamaLLM:
                                 msg.get("eval_count", 0) / max(msg.get("eval_duration", 1) / 1e9, 1e-9),
                             )
                             return
+            # Ollama always ends with a `done` line; without one the connection was cut mid-reply.
+            raise LLMError("ollama: the reply stream ended early")
         except httpx.ConnectError as e:
             raise LLMError(f"can't reach Ollama at {self.base_url} — is it running? ({e})") from e
 
@@ -123,8 +142,8 @@ class OpenAICompatLLM:
             async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
                 async with client.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=headers) as r:
                     if r.status_code != 200:
-                        detail = (await r.aread()).decode(errors="replace")[:300]
-                        raise LLMError(f"{self.name} {r.status_code}: {detail}")
+                        raise _http_error(self.name, r, await r.aread())
+                    finished = False
                     async for line in r.aiter_lines():
                         if not line.startswith("data:"):
                             continue
@@ -136,6 +155,11 @@ class OpenAICompatLLM:
                             delta = (choice.get("delta") or {}).get("content") or ""
                             if delta:
                                 yield delta
+                            finished = finished or bool(choice.get("finish_reason"))
+                    # A stream cut off without `[DONE]` or a finish reason would otherwise look like a short reply:
+                    # she'd stop mid-sentence instead of the router letting another provider finish it.
+                    if not finished:
+                        raise LLMError(f"{self.name}: the reply stream ended early")
         except httpx.ConnectError as e:
             raise LLMError(f"can't reach {self.name} at {self.base_url} ({e})") from e
 
@@ -143,7 +167,33 @@ class OpenAICompatLLM:
         return None
 
 
-def make_llm(cfg) -> OllamaLLM | OpenAICompatLLM:
+def make_llm(cfg):
+    """The main provider, wrapped in the failover router when fallbacks are configured."""
+    from ..config import PROVIDERS
+    from .router import LLMRouter
+
+    main = _make_one(cfg)
+    chain = [main]
+    for name in cfg.llm_fallbacks:
+        preset = PROVIDERS[name]
+        key = os.environ.get(f"HIKARI_KEY_{name.upper()}")
+        if preset["api"] == "ollama":
+            chain.append(
+                OllamaLLM(preset["base_url"], preset["model"], cfg.llm_temperature, cfg.llm_max_tokens, cfg.llm_num_ctx)
+            )
+        elif not key:
+            log.warning("fallback %s skipped: no API key (set HIKARI_KEY_%s)", name, name.upper())
+        else:
+            chain.append(
+                OpenAICompatLLM(name, preset["base_url"], preset["model"], key, cfg.llm_temperature, cfg.llm_max_tokens)
+            )
+    if len(chain) == 1:
+        return main
+    log.info("LLM chain: %s", " → ".join(f"{x.name} ({x.model})" for x in chain))
+    return LLMRouter(chain, first_token_s=cfg.llm_first_token_s)
+
+
+def _make_one(cfg) -> OllamaLLM | OpenAICompatLLM:
     s = cfg.llm
     if not s["base_url"] or not s["model"]:
         raise SystemExit(f"LLM provider {cfg.llm_provider!r} needs --llm-base-url and --llm-model")

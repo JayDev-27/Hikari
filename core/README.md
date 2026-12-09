@@ -72,7 +72,19 @@ See [fixture format](../fixtures/turns/README.md) for what the file contains.
 uv run hikari-core --llm-model qwen3.5:9b                         # another Ollama model
 HIKARI_KEY_GROQ=… uv run hikari-core --llm-provider groq          # Groq, Cerebras, OpenRouter, OpenAI
 uv run hikari-core --llm-provider lmstudio --llm-base-url http://127.0.0.1:1234/v1 --llm-model <id>   # any OpenAI-compatible server
+HIKARI_KEY_GROQ=… HIKARI_KEY_CEREBRAS=… uv run hikari-core --llm-provider groq --llm-fallback cerebras,ollama
 ```
+
+**Failover** (`engines/router.py`): when the main provider fails, the next one in `--llm-fallback` answers. The
+default `auto` falls back to local Ollama when the main provider is a cloud one, and to nothing when it's already
+local, so a local conversation never goes to the cloud unless you list a cloud provider. `none` turns it off.
+- Down, erroring, or no first token within 8 s (32 s for a local model that may be loading): the next provider
+  answers the same request.
+- Cut off mid-reply: the next provider finishes the same sentence. Ollama continues her partial reply as its own
+  turn; cloud providers are asked to continue, and any words they repeat are trimmed.
+- A failed provider rests and is skipped: rate limit = its Retry-After or 60 s, rejected key = 10 min, anything else
+  20 s, doubling up to 5 min. With every provider resting, they are tried anyway.
+- The Settings window's provider badges follow it (`provider.status`: active, failover, benched with the reason, ok).
 
 API keys are read from `HIKARI_KEY_<PROVIDER>`. The app's sidecar supervisor will pass Keychain keys this way
 (DECISIONS 2026-11-26). Until then, a dev shell can read a saved key with

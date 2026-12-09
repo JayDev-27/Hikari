@@ -98,6 +98,8 @@ class Hub:
         self.turn_no = 0
         self.turn: Turn | ReplayTurn | None = None
         self.turn_task: asyncio.Task[TurnResult] | None = None
+        if hasattr(engines.llm, "on_status"):  # the failover router reports provider changes to the Settings window
+            engines.llm.on_status = self._provider_status
         self.turn_requester: Client | None = None
         self.turn_char_id = self.character.id
         # The last turn that finished generating, with its assistant history entry. Its audio can still be playing
@@ -170,6 +172,12 @@ class Hub:
         env = envelope(type_, payload, turn_id=turn_id)
         targets = [c for c in self.clients.values() if c.role == "ui" or c is requester]
         await asyncio.gather(*(c.send(env) for c in targets))
+
+    def _provider_status(self, payload: dict) -> None:
+        try:
+            asyncio.get_running_loop().create_task(self.broadcast("provider.status", payload, None, None))
+        except RuntimeError:  # no loop (start-up outside the server): nobody to tell yet
+            pass
 
     @staticmethod
     def _check(type_: str, payload: dict) -> None:
@@ -329,6 +337,9 @@ class Hub:
                 },
             )
             await client.ws.close(code=1002)
+            return
+        for status in getattr(self.engines.llm, "statuses", lambda: [])():
+            await self.send(client, "provider.status", status)
 
     async def on_audio(self, client: Client, p) -> None:
         if not p.pushToTalk:

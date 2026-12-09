@@ -2,6 +2,32 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — LLM router with failover (B)
+
+- **A chain, not a single provider:** `--llm-fallback` lists providers to fail over to, in order (presets, keys from
+  `HIKARI_KEY_<NAME>`, a cloud fallback without a key is skipped with a warning). The default `auto` means local
+  Ollama behind a cloud provider and nothing behind local Ollama. Falling back from local to the cloud would send a
+  private conversation somewhere the user didn't choose, so that only happens when listed.
+- **Before the first token** (refused connection, HTTP error, a garbled or cut stream, no first token in 8 s; ×4 for
+  Ollama, which may be loading the model; never for the last provider left): the next provider gets the same request.
+- **Mid-reply:** captions and TTS already have the text, so starting over isn't an option. Research 04 §2.4 suggested
+  the instruction strategy: tested live with `qwen3.5:4b`, it ignored "continue exactly" and began a new sentence
+  ("…with lots of I add a squeeze of lemon"). Ollama continues a trailing assistant message as the same turn, which
+  was seamless in every run ("…with lots of sugar and milk."), so adapters that can (`continues_prefill`, Ollama) get
+  the partial reply as a prefill. The others get the instruction, and a restated start is trimmed by matching the
+  overlap (held until 24 characters or a sentence end).
+- **Found on the way:** a stream cut off without `[DONE]` or a finish reason ended quietly, so she would have stopped
+  mid-sentence with no error. The OpenAI-compatible adapter now raises unless the stream finished, and so does the
+  Ollama adapter without its `done` line. `LLMError` carries the HTTP status and Retry-After for benching.
+- **Benching:** 429 → Retry-After or 60 s; 401/403 → 10 min; else 20 s doubling to 5 min, reset on success. Every
+  change is sent to UI clients as `provider.status` (`active`, `failover` with "Standing in for …", `benched` with the
+  reason, `ok`), and the whole chain on `hello`, matching the Settings badges. No protocol change.
+- **Only the provider answering is primed and warmed:** a local model in reserve would hold ~3 GB on an 8 GB Mac
+  (the Light profile loads local models only when needed). Its first reply after a failover pays the load.
+- **Measured** with a fake cloud provider on 127.0.0.1 and the real local Ollama on an M2: cut mid-reply → the local
+  model went on with the same sentence ~0.8 s later; provider returning 503 → local first token after ~0.1–0.5 s.
+- **Not yet:** the app choosing the chain (`settings.update`, needs a protocol change), latency-based ordering.
+
 ## 2026-12-10 — Bridge chat commands (B)
 
 - **What:** the bridge answers `/help` (`/start`), `/status`, `/persona [id]` and `/voice on|off|mirror` itself
