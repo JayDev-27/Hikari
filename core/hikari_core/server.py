@@ -25,6 +25,8 @@ from starlette.websockets import WebSocketState
 from .audio import STT_RATE, decode_pcm, resample
 from .config import Config
 from .engines import Engines, build
+from .memory.extract import extract
+from .memory.store import MemoryStore
 from .pipeline import Turn, TurnResult, heard_text
 from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
@@ -119,6 +121,11 @@ class Hub:
         # chunk, never before the server accepts connections.
         self.make_detector: Callable[[], TurnDetector] | None = None
         self.heard_language: str | None = None  # language STT detected in the user's last turn
+        # Long-term memory (memory/): exchanges wait in `memory_pending` (per character, with its display name) until
+        # the conversation goes quiet, then one LLM pass turns them into memories (Hub.memory_when_idle).
+        self.memory = MemoryStore(cfg.memory_db) if cfg.memory else None
+        self.memory_pending: dict[str, tuple[str, list[dict[str, str]]]] = {}
+        self._memory_task: asyncio.Task | None = None
         self._detector_lock = asyncio.Lock()
 
     def playing(self, at: float | None = None) -> bool:
@@ -213,17 +220,8 @@ class Hub:
                     await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
                 else:
                     self._trim_finished_reply(p.playedUntilSeq, p.playedMsInSeq)
-            case "memory.query":
-                # Memory service lands in M5; an empty result keeps the Memories window usable.
-                await self.send(client, "memory.results", {"items": [], "total": 0}, reply_to=msg_id)
-            case "memory.upsert" | "memory.delete":
-                code = f"{type_}_failed"  # memory.upsert_failed | memory.delete_failed (DECISIONS M5)
-                await self.send(
-                    client,
-                    "error",
-                    {"code": code, "message": "memory isn't implemented in the core yet", "recoverable": True},
-                    reply_to=msg_id,
-                )
+            case "memory.query" | "memory.upsert" | "memory.delete":
+                await self.on_memory(client, type_, p, msg_id)
             case "voice_lab.event":
                 await self.send(
                     client,
@@ -237,6 +235,76 @@ class Hub:
                 )
             case _:
                 log.debug("ignoring %s", type_)
+
+    async def on_memory(self, client: Client, type_: str, p, msg_id: str | None) -> None:
+        """The Memories window. Answered inline (SQLite takes milliseconds), so replies keep the order of requests,
+        which the app relies on (DECISIONS 2026-11-26 M5). Upsert and delete send nothing on success; a failure is
+        `error {code: memory.<op>_failed}` so the app rolls its optimistic change back."""
+        try:
+            if self.memory is None:
+                raise RuntimeError("memory is turned off in the core (--no-memory)")
+            if type_ == "memory.query":
+                items, total = self.memory.query(p.q or "", p.kind, p.namespace, p.limit or 40, p.offset or 0)
+                await self.send(
+                    client, "memory.results", {"items": [m.to_item() for m in items], "total": total}, reply_to=msg_id
+                )
+            elif type_ == "memory.upsert":
+                self.memory.upsert(p.model_dump(exclude_none=True))
+            else:
+                self.memory.delete(list(p.ids))
+        except Exception as e:  # noqa: BLE001 - any failure goes to the app, never up into the socket
+            log.warning("%s failed: %s", type_, e)
+            await self.send(
+                client,
+                "error",
+                {"code": f"{type_}_failed", "message": str(e)[:300], "recoverable": True},
+                reply_to=msg_id,
+            )
+
+    def _recall(self, char_id: str) -> Callable[[str], list[str]] | None:
+        """recall(user_text) for a turn: the character's best-matching memories, phrased for the prompt."""
+        if self.memory is None:
+            return None
+        store, k = self.memory, self.cfg.memory_recall
+
+        def recall(text: str) -> list[str]:
+            return [
+                m.text if m.kind != "self" else f"(about you) {m.text}"
+                for m in store.search(text, namespace=char_id, k=k)
+            ]
+
+        return recall
+
+    def _schedule_memory(self) -> None:
+        if self.memory is None or not self.memory_pending:
+            return
+        if self._memory_task and not self._memory_task.done():
+            self._memory_task.cancel()
+        self._memory_task = asyncio.create_task(self.memory_when_idle())
+
+    async def memory_when_idle(self) -> None:
+        """After `memory_idle_s` without a turn, extract memories from the pending exchanges, then prime the LLM again.
+
+        Waiting matters: a local LLM (Ollama) keeps one prompt cache, so an extraction request replaces the primed
+        prefix of the next turn (Hub.prime_llm). Run in a pause, it costs nothing; a turn that starts meanwhile
+        cancels it (start_turn) and the exchanges wait for the next pause.
+        """
+        await asyncio.sleep(self.cfg.memory_idle_s)
+        if (self.turn_task and not self.turn_task.done()) or self.memory is None:
+            return
+        for char_id in list(self.memory_pending):
+            name, exchanges = self.memory_pending[char_id]
+            batch = list(exchanges[-12:])
+            try:
+                await extract(self.engines.llm, self.memory, char_id, name, batch)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 - memory is best-effort; the exchanges are tried again later
+                log.warning("memory extraction failed: %s", e)
+                continue
+            # No await since extract() returned, so no exchange arrived meanwhile (a new turn cancels this task).
+            del self.memory_pending[char_id]
+        self.prime_llm()
 
     async def on_hello(self, client: Client, p) -> None:
         client.role = p.role
@@ -408,6 +476,8 @@ class Hub:
             # (so there was nothing to cancel) and its audio was still queued: mirror that here.
             self._stop_playback()
             self.last_reply = None
+            if self._memory_task and not self._memory_task.done():
+                self._memory_task.cancel()  # rescheduled when this turn is remembered
             self.turn_vad_audio = None  # set again by on_open_mic for a joinable open-mic turn
             self.turn_capped = False
             self.turn_no += 1
@@ -432,6 +502,7 @@ class Hub:
                     messages,
                     context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
                     llm_ready=self._prime_task,
+                    recall=self._recall(char.id),
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
@@ -488,6 +559,13 @@ class Hub:
         entry = {"role": "assistant", "content": assistant} if assistant else None
         if entry:
             h.append(entry)
+        if self.memory is not None:
+            # The same dicts as in the history: a later barge-in trim of her reply is what gets remembered.
+            name = self.character.display_name if char_id == self.character.id else None
+            old_name, pending = self.memory_pending.get(char_id, (name or "Hikari", []))
+            pending += h[-2:] if entry else h[-1:]
+            self.memory_pending[char_id] = (name or old_name, pending)
+            self._schedule_memory()
         del h[: max(0, len(h) - 4 * self.cfg.history_turns)]
         return entry
 
@@ -577,10 +655,12 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         task = asyncio.create_task(hub.warmup()) if warmup else None
         watchdog = asyncio.create_task(hub.open_mic_watchdog())
         yield
-        for t in (task, hub._prime_task, watchdog):
+        for t in (task, hub._prime_task, watchdog, hub._memory_task):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")
+        if hub.memory is not None:
+            hub.memory.close()
 
     app = FastAPI(title="Hikari core", version=PROTOCOL_VERSION, lifespan=lifespan)
     app.state.hub = hub

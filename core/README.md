@@ -91,6 +91,23 @@ Each flag can also be set with an environment variable.
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |
 | `--log-level` | `HIKARI_LOG_LEVEL` | `INFO` |
 
+## Long-term memory
+
+The core remembers things about the user between conversations, per character, in
+`~/Library/Application Support/Hikari/memory.sqlite3` (`--memory-db PATH`; `--no-memory` turns it off).
+
+- **Recall:** each user message gets that character's 6 best-matching memories, attached to the message itself (like
+  the language hint), never to the system prompt or the history, so the LLM's cached prompt prefix is unchanged.
+  Search is SQLite FTS5 words (Devanagari-safe) plus trigrams (romanised Hinglish spelled different ways), fused with
+  reciprocal-rank fusion and weighted by importance and recency.
+- **Writing:** after 20 s without a turn, one LLM pass reads the new exchanges and the related memories and adds or
+  updates facts about the user (and things she said about herself), mem0-style. Replaced facts are kept but hidden.
+  Waiting matters: Ollama keeps one prompt cache, so extracting right after a reply would evict the next turn's
+  primed prefix. A turn that starts meanwhile cancels the pass; the exchanges wait for the next pause. The core
+  primes the LLM again afterwards.
+- **Memories window:** `memory.query` (list or search, paging, kind and character filters, `total`),
+  `memory.upsert` (edit or add) and `memory.delete` work; failures come back as `error memory.<op>_failed`.
+
 ## Messaging bridge (WhatsApp, Telegram)
 
 `hikari-bridge` lets you chat with her from your phone. It is a separate process and a protocol client of the
@@ -216,6 +233,7 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
 | `hikari_core/pipeline.py` | one turn: STT → LLM stream → tags + sentences → TTS → protocol events |
 | `hikari_core/protocol.py` | **generated** Pydantic models (`scripts/gen_protocol.py`); do not edit |
 | `hikari_core/prompt.py` | system prompt: spoken-reply rules, cue-tag syntax, `persona.md` |
+| `hikari_core/memory/` | long-term memory: SQLite store with word + trigram search (`store.py`), fact extraction in quiet moments (`extract.py`) |
 | `hikari_core/text/` | streaming sentence splitter, cue-tag parser, language guess, TTS text normaliser (money, phone numbers, Indian digit grouping, units, fractions, decimals, clock times; English and Hindi readings) |
 | `hikari_core/engines/` | STT / LLM / TTS behind small interfaces (`__init__.py`), plus mock engines |
 | `hikari_core/bridges/` | `hikari-bridge`: core client, WhatsApp Cloud API webhook, Telegram long polling, ffmpeg voice notes |

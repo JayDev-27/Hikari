@@ -45,6 +45,30 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 - **Residual bias, stated rather than hidden:** WebAudio exposes no input timestamp. A mic-captured onset is stamped when its input block reaches the audio graph, so the measured offset reads slightly early (lips look earlier) relative to acoustic truth; the track's `latency` setting is logged as `acoustic.inputLatencyMs` when present but is not applied. For headphones use a loopback (`--mic-device=BlackHole`, matched by label); a Bluetooth headset's own mic forces macOS into HFP and changes the output path being measured, so keep the built-in input for a Bluetooth output where possible.
 - **Verification:** `src/lipsync/acoustic.test.ts` covers envelope placement, onset detection (real latency, a missed burst, a loud room, silence), clock mapping and an acoustic-onsets → mouth-frames offset; typecheck, lint, tests and `vite build` pass. **Real-device runs were not done in the implementation session** (no Rust toolchain or synced model assets there), so no speaker/headphone numbers are recorded yet. Run `pnpm -F desktop avsync` and `pnpm -F desktop avsync --mic` once per output device (built-in speakers, wired, Bluetooth) and add the means here.
 
+## 2026-12-10 — Long-term memory service, v1 (B)
+
+- **Store:** one SQLite file per user (`~/Library/Application Support/Hikari/memory.sqlite3`, `--memory-db`,
+  `--no-memory`) holding protocol MemoryItems namespaced by character id. Search follows research 04 §3.4 without the
+  vector leg: FTS5 `unicode61` words (Indic vowel signs count as letters) plus FTS5 `trigram` for romanised Hinglish,
+  fused with RRF (k=60, trigram weight 0.5), then × (1 + 0.3·importance) × recency (30-day half-life, refreshed on
+  recall). Replaced facts are kept with `valid_to` and hidden. Timestamps are ms; seconds from the app are converted.
+- **Recall goes with the user message,** like the language hint: the 6 best memories are appended to the request's
+  last message only, never to the system prompt or the stored history, so the cached prefix from 2026-12-07 survives.
+- **Extraction runs in quiet moments, not after each reply.** Ollama keeps a single prompt cache, so an extraction
+  request right after a turn would evict the primed prefix for the next one, and each pass takes 2–10 s on an M2.
+  The hub waits 20 s without a turn, extracts from the pending exchanges (at most the last 12 messages) for each
+  character, then primes again. A new turn cancels the pass and keeps the exchanges for later.
+- **Extraction prompt** (mem0's ADD/UPDATE/NOOP): the LLM gets the new exchanges and the related memories with ids
+  and answers with JSON ops. `fact` is about the user and `self` is what she said about herself. Today's date is in
+  the prompt so "tomorrow" is written as a date. The core skips an add that repeats a memory (trigram similarity
+  ≥ 0.8, or every word already in one) and parses replies defensively (code fences, prose, bad elements).
+- **Checked with the real `qwen3.5:4b`** on English, Hinglish and small-talk conversations: name, job, likes, a move
+  (an update of "lives in Delhi"), and "my sister's wedding is tomorrow" became the real date. Small talk produced
+  nothing. Earlier runs before the prompt and dedupe fixes missed the wedding and duplicated the move. The small model
+  still varies from run to run.
+- **Not yet:** embeddings (sqlite-vec + EmbeddingGemma, gated on HF), consolidation (summaries, decay, merging),
+  Letta-style core blocks, episodes. Upsert and delete send nothing on success, as the app expects.
+
 ## 2026-12-08 — Hindi/English text normaliser before TTS (B)
 
 - **Why:** probing Kokoro's two front ends (misaki for English and romanised Hinglish, espeak-ng for Devanagari)

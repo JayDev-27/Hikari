@@ -40,6 +40,11 @@ class Config:
     llm_max_tokens: int = 300
     llm_num_ctx: int = 8192  # context size; the core drops the oldest history to fit it (prompt.fit_history)
     history_turns: int = 12
+    # Long-term memory (memory/): ":memory:" keeps nothing on disk (tests); the CLI default is a file
+    memory: bool = True
+    memory_db: str = ":memory:"
+    memory_recall: int = 6  # memories added to each user message
+    memory_idle_s: float = 20.0  # quiet time before new exchanges are turned into memories
     # TTS
     tts_voice_en: str = "af_heart"
     tts_voice_hi: str = "hf_alpha"
@@ -69,6 +74,9 @@ def stt_engine_for(model: str | None) -> str:
     """The STT engine when only a model is given. Before Hima-ASR became the default, HIKARI_STT_MODEL always named a
     Whisper repo; such an override keeps working on Whisper instead of being handed to Hima-ASR."""
     return "whisper" if model and "whisper" in model.lower() else Config.stt
+
+
+DEFAULT_MEMORY_DB = Path.home() / "Library" / "Application Support" / "Hikari" / "memory.sqlite3"
 
 
 def from_env_and_args(argv: list[str] | None = None) -> Config:
@@ -124,6 +132,18 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         default=float(env.get("HIKARI_OUTPUT_LATENCY_MS", Config.output_latency_ms)),
         help="the app's audio output latency, for the always-listening echo guard (default 160)",
     )
+    p.add_argument(
+        "--memory-db",
+        default=env.get("HIKARI_MEMORY_DB", str(DEFAULT_MEMORY_DB)),
+        help=f"long-term memory file (default {DEFAULT_MEMORY_DB}; ':memory:' keeps nothing)",
+    )
+    p.add_argument(
+        "--no-memory",
+        dest="memory",
+        action="store_false",
+        default=env.get("HIKARI_MEMORY", "1") != "0",
+        help="don't remember anything between conversations",
+    )
     p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
     p.add_argument(
         "--replay-turn",
@@ -146,6 +166,8 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         tts_device=a.tts_device,
         tts_cache=a.tts_cache,
         output_latency_ms=a.output_latency_ms,
+        memory=a.memory,
+        memory_db=a.memory_db,
         log_level=a.log_level.upper(),
         replay_turn=a.replay_turn,
     )
