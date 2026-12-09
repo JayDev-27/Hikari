@@ -456,12 +456,13 @@ def test_bad_messages_and_unimplemented_ops(assert_valid):
         e1 = ws.receive_json()
         ws.send_json(env("tts.chunk", {"seq": -1}))
         e2 = ws.receive_json()
-        ws.send_json(env("memory.delete", {"ids": ["a"]}, id="d1"))
+        ws.send_json(env("memory.delete", {"ids": ["unknown"]}, id="d1"))  # nothing to delete: no reply, no error
+        ws.send_json(env("memory.query", {"q": ""}, id="q1"))
         e3 = ws.receive_json()
         ws.send_json(env("voice_lab.event", {"op": "voices.list"}, id="v1"))
         e4 = ws.receive_json()
     assert e1["payload"]["code"] == e2["payload"]["code"] == "bad_message"
-    assert e3["payload"]["code"] == "memory.delete_failed" and e3["replyTo"] == "d1"
+    assert e3["type"] == "memory.results" and e3["replyTo"] == "q1"
     assert e4["payload"]["code"] == "voice_lab.not_implemented"
     assert_valid([e1, e2, e3, e4])
 

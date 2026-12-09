@@ -39,6 +39,11 @@ LANGUAGE_HINTS = {
 }
 
 
+def memory_note(remembered: list[str]) -> str:
+    lines = "\n".join(f"- {m}" for m in remembered)
+    return f"(Things you remember from earlier conversations, use them only if they fit naturally:\n{lines})"
+
+
 def language_hint(language: str, user_text: str) -> str | None:
     if language == "hinglish" and has_devanagari(user_text):
         return LANGUAGE_HINTS["hinglish-devanagari"]
@@ -97,6 +102,7 @@ class Turn:
         messages: list[dict[str, str]],
         context_budget: int | None = None,
         llm_ready: asyncio.Future | None = None,
+        recall: Callable[[str], list[str]] | None = None,
     ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
@@ -104,6 +110,8 @@ class Turn:
         self.messages = messages  # system + history; the user message is appended here
         self.context_budget = context_budget  # prompt tokens allowed; the oldest history is dropped to fit
         self.llm_ready = llm_ready  # the prompt-priming task to wait for before the LLM request (STT runs meanwhile)
+        # recall(user_text) → long-term memories that may matter for this message (memory/store.py search)
+        self.recall = recall
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -151,7 +159,13 @@ class Turn:
         # Small local models drift into English; a per-request reminder (not stored in history) keeps
         # the reply in the user's language.
         hint = language_hint(user_lang, user_text)
-        content = f"{user_text}\n\n({hint})" if hint else user_text
+        notes = [f"({hint})"] if hint else []
+        # Remembered things go with this message only, like the hint: never into the cached system prompt or the
+        # history, so the prompt prefix the LLM has cached stays the same (prompt.cache_window).
+        remembered = await asyncio.to_thread(self.recall, user_text) if self.recall else []
+        if remembered:
+            notes.insert(0, memory_note(remembered))
+        content = "\n\n".join([user_text, *notes])
         system, history = self.messages[:1], self.messages[1:]
         if self.context_budget is not None and system:
             kept = fit_history(system[0]["content"], history, content, self.context_budget)
