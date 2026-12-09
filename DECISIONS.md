@@ -2,6 +2,21 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — Bridge chat commands (B)
+
+- **What:** the bridge answers `/help` (`/start`), `/status`, `/persona [id]` and `/voice on|off|mirror` itself
+  (`core/hikari_core/bridges/commands.py`). These are Phase 2 of `docs/WHATSAPP-BOT-PLAN.md`. Any other `/…` text goes to
+  her unchanged. **No protocol change.**
+- **`/persona`** reads the packs from `characters/` (`HIKARI_CHARACTERS_DIR` overrides) and sends the same
+  `character.select` the desktop app sends. The core has one active character, so this also switches the app's
+  avatar's persona until the app selects again. It's acceptable because the owner is the only user.
+- **`/status`** can't name the core's current character, because the protocol has no query for it. It reports the
+  character the bridge itself last selected, or "whatever the desktop app picked".
+- **`/voice`** is per chat and lives in the bridge's memory (resets on restart). The default is `--voice-replies`.
+- **No `/model`:** the core picks its LLM provider at start-up, and the protocol has no message to switch it.
+  Restarting the core from a chat would mean the bridge supervising the core process. That waits for the `launchd`
+  phase (Phase 5).
+
 ## 2026-12-09 — Messaging bridge: WhatsApp (Cloud API) and Telegram (B)
 
 - **What:** `hikari-bridge` (`core/hikari_core/bridges/`, `pnpm bridge`) lets the owner chat with her from a phone.

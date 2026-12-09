@@ -9,6 +9,7 @@ from typing import Protocol
 
 import numpy as np
 
+from .commands import HELP, VOICE_ARGS, Pack, load_packs, parse_command
 from .core_client import CoreClient, CoreError
 from .voice import VoiceUnavailable, decode_voice, encode_voice
 
@@ -73,6 +74,7 @@ class Relay:
         voice_replies: str = "mirror",
         decode: Callable[[bytes], Awaitable[np.ndarray]] = decode_voice,
         encode: Callable[[bytes, int], Awaitable[bytes]] = encode_voice,
+        packs: Callable[[], dict[str, Pack]] = load_packs,
     ) -> None:
         if voice_replies not in VOICE_REPLY_MODES:
             raise ValueError(f"voice replies must be one of {VOICE_REPLY_MODES}")
@@ -80,6 +82,12 @@ class Relay:
         self.voice_replies = voice_replies
         self.decode = decode
         self.encode = encode
+        self.packs = packs
+        self.chat_voice: dict[tuple[str, str], str] = {}  # /voice per chat, overriding voice_replies
+        self.persona: str | None = None  # the character this bridge last selected (None: whatever the core has)
+
+    def voice_mode(self, channel: Channel, chat: str) -> str:
+        return self.chat_voice.get((channel.name, chat), self.voice_replies)
 
     async def handle(self, channel: Channel, chat: str, *, text: str | None = None, voice: bytes | None = None) -> None:
         """Answer one message. Never raises: a failure becomes a short note in the chat (the owner is the only one
@@ -90,6 +98,9 @@ class Relay:
             log.exception("[%s] failed to answer a message", channel.name)
 
     async def _handle(self, channel: Channel, chat: str, text: str | None, voice: bytes | None) -> None:
+        cmd = parse_command(text) if voice is None else None
+        if cmd is not None and await self._command(channel, chat, *cmd):
+            return
         try:
             if voice is not None:
                 try:
@@ -119,7 +130,8 @@ class Relay:
             return
         for part in split_message(reply.text, channel.max_len):
             await channel.send_text(chat, part)
-        want_voice = self.voice_replies == "always" or (self.voice_replies == "mirror" and voice is not None)
+        mode = self.voice_mode(channel, chat)
+        want_voice = mode == "always" or (mode == "mirror" and voice is not None)
         if want_voice and reply.pcm:
             try:
                 ogg = await self.encode(b"".join(reply.pcm), reply.sample_rate)
@@ -127,3 +139,58 @@ class Relay:
                 log.warning("[%s] no voice reply: %s", channel.name, e)
                 return
             await channel.send_voice(chat, ogg)
+
+    async def _command(self, channel: Channel, chat: str, name: str, arg: str) -> bool:
+        """Answer a bridge command; False if `name` isn't one (the text then goes to Hikari as usual)."""
+        match name:
+            case "start":  # Telegram sends /start when a chat opens the bot
+                await channel.send_text(chat, "Hi, it's Hikari! Just talk to me: text or voice notes.\n\n" + HELP)
+            case "help":
+                await channel.send_text(chat, HELP)
+            case "status":
+                await channel.send_text(chat, await self._status(channel, chat))
+            case "voice":
+                mode = VOICE_ARGS.get(arg.lower())
+                if mode is None:
+                    await channel.send_text(
+                        chat, f"Voice replies: {self.voice_mode(channel, chat)}. Use /voice on, off or mirror."
+                    )
+                else:
+                    self.chat_voice[(channel.name, chat)] = mode
+                    await channel.send_text(chat, f"Voice replies: {mode}.")
+            case "persona" | "character":
+                await channel.send_text(chat, await self._persona(arg))
+            case _:
+                return False
+        return True
+
+    async def _status(self, channel: Channel, chat: str) -> str:
+        try:
+            caps = await self.core.ping()
+            core = f"Mac: online ({', '.join(c for c in caps if c in ('stt', 'llm', 'tts'))})"
+        except CoreError as e:
+            log.warning("[%s] status: %s", channel.name, e)
+            core = "Mac: the core isn't answering (start it with `pnpm core`)"
+        persona = self.persona or "whatever the desktop app picked"
+        return f"{core}\nCharacter: {persona}\nVoice replies: {self.voice_mode(channel, chat)}"
+
+    async def _persona(self, arg: str) -> str:
+        packs = self.packs()
+        if not arg:
+            if not packs:
+                return "No characters found on the Mac."
+            names = ", ".join(
+                f"{p.id} ({p.display_name})" if p.display_name.lower() != p.id else p.id for p in packs.values()
+            )
+            return f"Characters: {names}\nSwitch with /persona <id>."
+        key = arg.lower()
+        pack = packs.get(key) or next((p for p in packs.values() if p.display_name.lower() == key), None)
+        if pack is None:
+            return f"No character called {arg!r}. /persona lists them."
+        try:
+            await self.core.select_character(pack.id, pack.display_name, pack.persona, pack.default_language)
+        except CoreError as e:
+            log.warning("persona: %s", e)
+            return "(Hikari isn't answering right now. Is the core running on the Mac? `pnpm core`)"
+        self.persona = pack.display_name
+        return f"Switched to {pack.display_name}."

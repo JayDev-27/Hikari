@@ -121,6 +121,18 @@ Good to know:
   for a while, and a retry is answered only once.
 - Voice notes over a minute are cut to their last 60 s (the core's push-to-talk limit).
 
+**Chat commands** (answered by the bridge, never sent to her):
+
+| Command | Does |
+|---|---|
+| `/help` | lists the commands (Telegram's `/start` shows it too) |
+| `/status` | whether the core answers, the character the bridge last picked, this chat's voice replies |
+| `/persona` · `/persona <id or name>` | lists the character packs in `characters/` · switches to one (`character.select`; it switches the desktop app's character too, since the core has one active character) |
+| `/voice on` · `off` · `mirror` | voice notes back always, never, or only for a voice note (per chat; the default is `--voice-replies`) |
+
+Any other `/text` goes to her as a normal message. Switching the LLM from the phone isn't supported: the core picks its
+provider at start-up (`--llm-provider`) and the protocol has no message to change it.
+
 ### Telegram (easiest: no public URL)
 
 1. In Telegram, open **@BotFather**, send `/newbot`, pick a name and a username ending in `bot`. Put the token it

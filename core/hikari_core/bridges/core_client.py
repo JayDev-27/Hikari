@@ -74,6 +74,46 @@ class CoreClient:
         frames.append(_env("turn.end", {"reason": "push_to_talk"}))
         return await self._turn(frames)
 
+    async def ping(self) -> list[str]:
+        """Connect, say hello, return the core's capabilities. Raises CoreError if it isn't there."""
+        async with self._lock:
+            try:
+                return await asyncio.wait_for(self._hello_only(), 10)
+            except TimeoutError as e:
+                raise CoreError("the core didn't say hello within 10 s") from e
+            except OSError as e:
+                raise CoreError(f"can't reach the core at {self.url}: {e}") from e
+
+    async def select_character(
+        self, id_: str, display_name: str, persona: str, default_language: str | None = None
+    ) -> None:
+        """Send `character.select`, as the desktop app does on a switch. The core keeps one active character, so this
+        switches it everywhere (the desktop app included)."""
+        payload = {"id": id_, "displayName": display_name, "persona": persona}
+        if default_language:
+            payload["defaultLanguage"] = default_language
+        async with self._lock:  # never in the middle of a bridge turn (a switch cancels the running turn)
+            try:
+                await asyncio.wait_for(self._hello_only([_env("character.select", payload)]), 10)
+            except TimeoutError as e:
+                raise CoreError("the core didn't answer within 10 s") from e
+            except OSError as e:
+                raise CoreError(f"can't reach the core at {self.url}: {e}") from e
+
+    async def _hello_only(self, after: list[str] | None = None) -> list[str]:
+        async with connect(self.url, open_timeout=10) as ws:
+            await ws.send(_env("hello", {"role": "console", "protocolVersion": PROTOCOL_VERSION}))
+            async for raw in ws:
+                msg = json.loads(raw)
+                payload = msg.get("payload") or {}
+                if msg.get("type") == "error":
+                    raise CoreError(f"{payload.get('code')}: {payload.get('message')}")
+                if msg.get("type") == "hello":
+                    for f in after or []:
+                        await ws.send(f)
+                    return list(payload.get("capabilities") or [])
+            raise CoreError("the core closed the connection before hello")
+
     async def _turn(self, frames: list[str]) -> Reply:
         async with self._lock:
             try:
