@@ -39,6 +39,10 @@ class Config:
     llm_temperature: float = 0.8
     llm_max_tokens: int = 300
     llm_num_ctx: int = 8192  # context size; the core drops the oldest history to fit it (prompt.fit_history)
+    # Providers to fail over to, in order (engines/router.py): "auto" = local Ollama when the main provider is a cloud
+    # one, nothing otherwise (a local conversation never goes to the cloud unless asked); "none"; or "groq,cerebras".
+    llm_fallback: str = "auto"
+    llm_first_token_s: float = 8.0  # a provider with no first token by then is skipped for this reply
     history_turns: int = 12
     # Long-term memory (memory/): ":memory:" keeps nothing on disk (tests); the CLI default is a file
     memory: bool = True
@@ -68,6 +72,24 @@ class Config:
             "model": self.llm_model or preset["model"],
             "key": self.llm_api_key or os.environ.get(f"HIKARI_KEY_{self.llm_provider.upper()}"),
         }
+
+    @property
+    def llm_fallbacks(self) -> list[str]:
+        """Preset names to fail over to, in order, without the main provider."""
+        value = self.llm_fallback.strip().lower()
+        if value == "auto":
+            names = [] if PROVIDERS.get(self.llm_provider, {}).get("api") == "ollama" else ["ollama"]
+        elif value in ("", "none", "off"):
+            names = []
+        else:
+            names = [n.strip() for n in value.split(",") if n.strip()]
+        out: list[str] = []
+        for n in names:
+            if n not in PROVIDERS:
+                raise SystemExit(f"unknown fallback LLM provider {n!r} (one of {', '.join(PROVIDERS)})")
+            if n != self.llm_provider and n not in out:
+                out.append(n)
+        return out
 
 
 def stt_engine_for(model: str | None) -> str:
@@ -109,6 +131,12 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         help=f"one of {', '.join(PROVIDERS)} or any OpenAI-compatible name with --llm-base-url",
     )
     p.add_argument("--llm-model", default=env.get("HIKARI_LLM_MODEL"))
+    p.add_argument(
+        "--llm-fallback",
+        default=env.get("HIKARI_LLM_FALLBACK", Config.llm_fallback),
+        help="providers to fail over to, in order, e.g. groq,ollama; 'none'; default 'auto' = local Ollama when the "
+        "main provider is a cloud one (keys from HIKARI_KEY_<NAME>)",
+    )
     p.add_argument("--llm-base-url", default=env.get("HIKARI_LLM_BASE_URL"))
     p.add_argument(
         "--llm-num-ctx",
@@ -159,6 +187,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         stt_model=a.stt_model,
         llm_provider=a.llm_provider,
         llm_model=a.llm_model,
+        llm_fallback=a.llm_fallback,
         llm_base_url=a.llm_base_url,
         llm_num_ctx=a.llm_num_ctx,
         tts_voice_en=a.voice_en,
