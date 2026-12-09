@@ -510,3 +510,31 @@ def test_env_file(tmp_path):
         "HIKARI_TELEGRAM_ALLOW": "42, 43",
     }
     assert load_env_file(tmp_path / "missing", env) == 0
+
+
+async def test_whatsapp_profile_photo_upload():
+    def meta(request: httpx.Request):
+        if request.url.path.endswith("/APP1/uploads"):
+            return httpx.Response(200, json={"id": "upload:SESSION"})
+        if request.url.path.endswith("/upload:SESSION"):
+            return httpx.Response(200, json={"h": "HANDLE"})
+        return None
+
+    api = FakeAPI(meta)
+    await whatsapp(api, "ws://127.0.0.1:1/ws").set_profile_photo(b"\xff\xd8JPEG", "APP1")
+    opened, sent, profile = api.requests
+    assert opened.url.params["file_length"] == "6" and opened.url.params["file_type"] == "image/jpeg"
+    assert "wa-token" not in str(opened.url)  # the token travels in a header, never in a URL
+    assert sent.headers["authorization"] == "OAuth wa-token" and sent.headers["file_offset"] == "0"
+    assert sent.content == b"\xff\xd8JPEG"
+    assert profile.url.path == f"/v23.0/{PHONE_ID}/whatsapp_business_profile"
+    assert json.loads(profile.content) == {"messaging_product": "whatsapp", "profile_picture_handle": "HANDLE"}
+
+
+@pytest.mark.skipif(ffmpeg_path() is None, reason="ffmpeg isn't installed")
+async def test_reze_avatar_becomes_a_square_jpeg():
+    from hikari_core.bridges.__main__ import DEFAULT_PHOTO
+    from hikari_core.bridges.voice import profile_jpeg
+
+    jpeg = await profile_jpeg(DEFAULT_PHOTO.read_bytes())
+    assert jpeg[:2] == b"\xff\xd8" and len(jpeg) > 10_000

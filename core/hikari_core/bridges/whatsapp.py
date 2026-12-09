@@ -108,6 +108,30 @@ class WhatsAppChannel:
             {"recipient_type": "individual", "to": chat, "type": "audio", "audio": {"id": r.json()["id"]}}
         )
 
+    async def set_profile_photo(self, jpeg: bytes, app_id: str) -> None:
+        """The business profile picture (her DP), through Meta's Resumable Upload API: open an upload session on the
+        app, send the bytes, then set the returned handle on the phone number's business profile."""
+        r = await self.http.post(
+            f"{self._api}/{app_id}/uploads",
+            headers=self._auth,
+            params={"file_name": "hikari.jpg", "file_length": len(jpeg), "file_type": "image/jpeg"},
+        )
+        r.raise_for_status()
+        r = await self.http.post(
+            f"{self._api}/{r.json()['id']}",
+            headers={"Authorization": f"OAuth {self.cfg.token}", "file_offset": "0"},
+            content=jpeg,
+        )
+        r.raise_for_status()
+        r = await self.http.post(
+            f"{self._api}/{self.cfg.phone_number_id}/whatsapp_business_profile",
+            headers=self._auth,
+            json={"messaging_product": "whatsapp", "profile_picture_handle": r.json()["h"]},
+        )
+        if r.status_code >= 400:
+            log.warning("profile photo failed (%s): %s", r.status_code, r.text[:300])
+        r.raise_for_status()
+
     async def mark_read(self, message_id: str) -> None:
         """Blue ticks plus the "typing…" bubble while she thinks (it clears when the reply arrives). Best effort."""
         try:

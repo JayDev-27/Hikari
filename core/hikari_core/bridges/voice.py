@@ -74,3 +74,25 @@ async def encode_voice(pcm_s16le: bytes, rate: int) -> bytes:
         ],
         pcm_s16le,
     )
+
+
+async def profile_jpeg(image: bytes, size: int = 640) -> bytes:
+    """Any image ffmpeg reads (the character's avatar.webp) → a square JPEG for a profile picture."""
+    return await _ffmpeg(
+        [
+            "-i",
+            "pipe:0",
+            "-vf",
+            f"scale={size}:{size}:force_original_aspect_ratio=increase:flags=lanczos,crop={size}:{size}",
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            "-f",
+            "image2",
+            "-c:v",
+            "mjpeg",
+            "pipe:1",
+        ],
+        image,
+    )

@@ -13,15 +13,19 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
+
 from .core_client import DEFAULT_CORE_URL, CoreClient
 from .relay import VOICE_REPLY_MODES, Relay, parse_allowlist
 from .telegram import TelegramChannel, TelegramConfig
-from .voice import ffmpeg_path
+from .voice import VoiceUnavailable, ffmpeg_path, profile_jpeg
 from .whatsapp import GRAPH_VERSION, WEBHOOK_PATH, WhatsAppChannel, WhatsAppConfig
 
 log = logging.getLogger("hikari.bridge")
 
 DEFAULT_WHATSAPP_PORT = 8780
+# Her DP: the Reze character pack's avatar, in this checkout.
+DEFAULT_PHOTO = Path(__file__).resolve().parents[3] / "characters/reze/avatar.webp"
 
 
 def load_env_file(path: Path, env: dict[str, str] | os._Environ = os.environ) -> int:
@@ -62,6 +66,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"local port of the webhook (127.0.0.1:<port>{WEBHOOK_PATH}); point your tunnel here",
     )
     p.add_argument("--whatsapp-graph-version", default=env.get("HIKARI_WHATSAPP_GRAPH_VERSION", GRAPH_VERSION))
+    p.add_argument(
+        "--set-whatsapp-photo",
+        nargs="?",
+        const=str(DEFAULT_PHOTO),
+        metavar="IMAGE",
+        help="set the WhatsApp business profile picture and exit (default image: characters/reze/avatar.webp). "
+        "Needs HIKARI_WHATSAPP_APP_ID and ffmpeg",
+    )
+    p.add_argument("--whatsapp-app-id", default=env.get("HIKARI_WHATSAPP_APP_ID"), help="the Meta app's id")
     p.add_argument("--telegram-allow", default=env.get("HIKARI_TELEGRAM_ALLOW"), help="chat ids allowed to chat")
     p.add_argument("--no-whatsapp", action="store_true", help="don't start WhatsApp even if its token is set")
     p.add_argument("--no-telegram", action="store_true", help="don't start Telegram even if its token is set")
@@ -93,6 +106,12 @@ def build(a: argparse.Namespace, env: dict[str, str] | os._Environ = os.environ)
     return whatsapp, telegram
 
 
+async def set_whatsapp_photo(whatsapp: WhatsAppChannel, image: Path, app_id: str) -> None:
+    jpeg = await profile_jpeg(image.read_bytes())
+    await whatsapp.set_profile_photo(jpeg, app_id)
+    log.info("WhatsApp profile picture set from %s", image)
+
+
 async def run(a: argparse.Namespace, whatsapp: WhatsAppChannel | None, telegram: TelegramChannel | None) -> None:
     import uvicorn
 
@@ -119,6 +138,14 @@ def main(argv: list[str] | None = None) -> None:
         whatsapp, telegram = build(a)
     except ValueError as e:
         raise SystemExit(f"hikari-bridge: {e}") from e
+    if a.set_whatsapp_photo:
+        if whatsapp is None or not a.whatsapp_app_id:
+            raise SystemExit("hikari-bridge: --set-whatsapp-photo needs WhatsApp configured and HIKARI_WHATSAPP_APP_ID")
+        try:
+            asyncio.run(set_whatsapp_photo(whatsapp, Path(a.set_whatsapp_photo), a.whatsapp_app_id))
+        except (OSError, VoiceUnavailable, httpx.HTTPError) as e:
+            raise SystemExit(f"hikari-bridge: {e}") from e
+        return
     if ffmpeg_path() is None:
         log.warning("ffmpeg not found: voice notes are off (brew install ffmpeg)")
     if loaded:

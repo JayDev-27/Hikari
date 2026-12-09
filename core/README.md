@@ -167,6 +167,10 @@ tunnel).
    to write first: WhatsApp only allows free-form replies within 24 h of your last message, and the bridge only ever
    replies.
 
+**Her profile picture.** Put the app's id (App settings → Basic → App ID) in `HIKARI_WHATSAPP_APP_ID` and run
+`pnpm bridge --set-whatsapp-photo` once. It uploads `characters/reze/avatar.webp` as a 640×640 JPEG (needs
+ffmpeg); pass another image path to use that instead. For Telegram, send the picture to @BotFather with `/setuserpic`.
+
 **A token that doesn't expire:** Business settings → Users → System users → Add (Admin). Assign the app and the
 WhatsApp account to it, then Generate token with `whatsapp_business_messaging` and `whatsapp_business_management`,
 set to never expire. Put it in `HIKARI_WHATSAPP_TOKEN`. To use your own number instead of the test number, add it
@@ -187,6 +191,7 @@ that risk, they could run as a separate opt-in bridge that speaks the same proto
 | `--whatsapp-phone-number-id` | `HIKARI_WHATSAPP_PHONE_NUMBER_ID` | required with WhatsApp |
 | `--whatsapp-allow` | `HIKARI_WHATSAPP_ALLOW` | required: allowed numbers with country code (`+`, spaces and dashes are ignored) |
 | `--whatsapp-port` | `HIKARI_WHATSAPP_PORT` | `8780` (the webhook listens on 127.0.0.1 only) |
+| `--set-whatsapp-photo [IMAGE]` / `--whatsapp-app-id` | — / `HIKARI_WHATSAPP_APP_ID` | set the WhatsApp profile picture and exit; default image `characters/reze/avatar.webp` |
 | `--whatsapp-graph-version` | `HIKARI_WHATSAPP_GRAPH_VERSION` | `v23.0` |
 | `--no-whatsapp` / `--no-telegram` | — | start only one platform while both tokens are set |
 
