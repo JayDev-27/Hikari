@@ -10,13 +10,15 @@ import { loadSettings, preview } from "./native";
  * Her profile picture (DP). The chosen image lives in the app config dir (src-tauri/src/profile_photo.rs) and
  * settings.json names it (`profilePhoto`); every window that shows her face reads that name, follows
  * `settings://changed`, and falls back to the active pack's avatar.webp when there's none.
- * Browser preview: a picked file is held in memory for this window only.
+ * Browser preview: "Choose…" stores a placeholder image in memory, for this window only.
  */
 
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 export const photoMime = (name: string) => MIME[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 
 const sample = new Map<string, Blob>();
+/** Browser preview: "Choose…" stores this placeholder (no file input, so nothing picked from the page reaches an img). */
+const SAMPLE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#2a9d8f"/><text x="32" y="42" font-family="sans-serif" font-size="26" font-weight="700" fill="#fff" text-anchor="middle">DP</text></svg>';
 
 async function readPhoto(name: string): Promise<Blob> {
   if (inTauri()) {
@@ -28,18 +30,6 @@ async function readPhoto(name: string): Promise<Blob> {
   return b;
 }
 
-/** Browser preview stand-in for the native file picker. */
-function pickInBrowser(): Promise<File | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/png,image/jpeg,image/webp";
-    input.onchange = () => resolve(input.files?.[0] ?? null);
-    input.oncancel = () => resolve(null);
-    input.click();
-  });
-}
-
 /** Ask for an image and copy it in. Resolves to the stored name, or null if the user cancelled. */
 export async function pickProfilePhoto(): Promise<string | null> {
   if (inTauri()) {
@@ -49,12 +39,9 @@ export async function pickProfilePhoto(): Promise<string | null> {
     return invoke<string>("profile_photo_set", { path });
   }
   if (!preview()) throw new Error("Only available in the Hikari app.");
-  const file = await pickInBrowser();
-  if (!file) return null;
-  const ext = file.type === "image/jpeg" ? "jpg" : file.type === "image/webp" ? "webp" : "png";
-  const name = `profile-photo-${Date.now()}.${ext}`;
+  const name = `profile-photo-${Date.now()}.png`;
   sample.clear();
-  sample.set(name, file);
+  sample.set(name, new Blob([SAMPLE_SVG], { type: "image/svg+xml" }));
   return name;
 }
 
