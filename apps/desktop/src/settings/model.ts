@@ -20,6 +20,8 @@ export interface HikariSettings {
   profile: ProfileSetting;
   language: LanguageSetting;
   providers: Record<Capability, ProviderChoice>;
+  /** Her profile picture (DP): a file profile_photo.rs copied into the config dir, or null for the pack's portrait. */
+  profilePhoto: string | null;
 }
 
 export interface ModelDef { id: string; name: string }
@@ -163,7 +165,11 @@ export const DEFAULT_SETTINGS: HikariSettings = {
     tts: { provider: "local", model: "auto" },
     embed: { provider: "local", model: "embeddinggemma-300m" },
   },
+  profilePhoto: null,
 };
+
+/** Names profile_photo.rs writes (and the only ones it will read back). */
+export const PROFILE_PHOTO_NAME = /^profile-photo-\d+\.(png|jpe?g|webp)$/;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T =>
@@ -186,6 +192,7 @@ export function normalizeSettings(raw: unknown): HikariSettings {
     profile: oneOf(r.profile, ["auto", "lite", "standard", "max"] as const, "auto"),
     language: oneOf(r.language, ["auto", "en", "hi", "hinglish"] as const, "auto"),
     providers,
+    profilePhoto: typeof r.profilePhoto === "string" && PROFILE_PHOTO_NAME.test(r.profilePhoto) ? r.profilePhoto : null,
   };
 }
 

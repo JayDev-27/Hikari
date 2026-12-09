@@ -153,7 +153,7 @@ export function Settings() {
         </header>
         <div className="se-page" key={page}>
           {!settings ? null : page === "general" ? (
-            <General settings={settings} onChange={update} />
+            <General settings={settings} onChange={update} toast={toast} />
           ) : page === "providers" ? (
             <Providers settings={settings} onChange={update} statuses={statuses} connected={connected} toast={toast} />
           ) : page === "performance" ? (

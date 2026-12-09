@@ -107,6 +107,14 @@ describe("settings shape", () => {
     expect(normalizeSettings({ profile: "huge", language: "fr", providers: [] })).toEqual(DEFAULT_SETTINGS);
   });
 
+  it("keeps a stored profile photo name and drops anything path-like", () => {
+    expect(normalizeSettings({ profilePhoto: "profile-photo-1733800000000.png" }).profilePhoto).toBe("profile-photo-1733800000000.png");
+    expect(normalizeSettings({ profilePhoto: "profile-photo-1.jpeg" }).profilePhoto).toBe("profile-photo-1.jpeg");
+    for (const bad of ["../profile-photo-1.png", "/etc/passwd", "profile-photo-1.gif", "profile-photo-x.png", 7, null]) {
+      expect(normalizeSettings({ profilePhoto: bad }).profilePhoto).toBeNull();
+    }
+  });
+
   it("keeps valid choices and repairs invalid ones", () => {
     const s = normalizeSettings({
       profile: "lite",
