@@ -27,6 +27,7 @@ from .config import Config
 from .engines import Engines, build
 from .memory.extract import extract
 from .memory.store import MemoryStore
+from .mood import MoodEngine
 from .pipeline import Turn, TurnResult, heard_text
 from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
@@ -38,6 +39,9 @@ log = logging.getLogger("hikari.core")
 MAX_UTTERANCE_S = 60  # push-to-talk audio kept per utterance
 MIN_UTTERANCE_S = 0.1
 OPEN_MIC_GAP_S = 0.5  # the app streams open-mic audio every 20 ms; a longer gap means it stopped (mute, mode switch)
+REST_AFTER_S = 2.0  # after her audio ends, the resting expression follows (the reply's last emotion holds till then)
+REST_EVERY_S = 4.5  # refresh before the app's 5 s emotion hold runs out
+REST_FOR_S = 15 * 60
 PLAYBACK_LEAD_S = 0.03  # the app's scheduling lead for the first chunk of a run (apps/desktop/src/audio/playback.ts)
 
 
@@ -101,6 +105,8 @@ class Hub:
         if hasattr(engines.llm, "on_status"):  # the failover router reports provider changes to the Settings window
             engines.llm.on_status = self._provider_status
         self.turn_requester: Client | None = None
+        self.mood = MoodEngine()
+        self._rest_task: asyncio.Task | None = None
         self.turn_char_id = self.character.id
         # The last turn that finished generating, with its assistant history entry. Its audio can still be playing
         # in the app, so a later barge_in trims that entry to what was heard. Cleared when the next turn starts.
@@ -514,6 +520,7 @@ class Hub:
                     context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
                     llm_ready=self._prime_task,
                     recall=self._recall(char.id),
+                    mood=(self.mood, char.id),
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
@@ -562,6 +569,34 @@ class Hub:
         self.last_reply = (char_id, turn, entry)
         if char_id == self.character.id:
             self.prime_llm()
+            if r.complete and isinstance(turn, Turn):
+                self._schedule_rest(char_id)
+
+    def _schedule_rest(self, char_id: str) -> None:
+        """Once her reply has finished playing, give the app a soft resting expression that matches her mood, so
+        her face between replies follows how the conversation went instead of going blank."""
+        if self._rest_task:
+            self._rest_task.cancel()
+
+        async def rest() -> None:
+            # The app holds an emotion ~5 s and then lets it fade: refresh it while she's idle, until the mood itself
+            # has faded back to neutral or a new turn starts.
+            deadline = time.monotonic() + REST_FOR_S
+            while time.monotonic() < deadline:
+                quiet_at = self.sched_until + self.output_latency_s + REST_AFTER_S
+                await asyncio.sleep(
+                    max(REST_EVERY_S if quiet_at <= time.monotonic() else 0.0, quiet_at - time.monotonic())
+                )
+                busy = self.turn_task is not None and not self.turn_task.done()
+                if busy or char_id != self.character.id:
+                    return
+                if time.monotonic() < self.sched_until + self.output_latency_s:
+                    continue  # still playing (a reply queued after this one)
+                if (payload := self.mood.resting(char_id)) is None:
+                    return
+                await self.broadcast("avatar.emotion", payload, None, None)
+
+        self._rest_task = asyncio.create_task(rest())
 
     def _remember(self, char_id: str, user: str, assistant: str) -> dict | None:
         """Append a user/assistant exchange; returns the assistant entry (None if she said nothing)."""
@@ -666,7 +701,7 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         task = asyncio.create_task(hub.warmup()) if warmup else None
         watchdog = asyncio.create_task(hub.open_mic_watchdog())
         yield
-        for t in (task, hub._prime_task, watchdog, hub._memory_task):
+        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")

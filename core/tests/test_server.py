@@ -384,7 +384,8 @@ def test_zero_intensity_cue_is_kept(assert_valid):
         frames = until_done(ws)
     assert_valid(frames)
     emotion = next(f["payload"] for f in frames if f["type"] == "avatar.emotion")
-    assert emotion == {"name": "joy", "intensity": 0.0, "seq": 0}
+    assert {k: emotion[k] for k in ("name", "intensity", "seq")} == {"name": "joy", "intensity": 0.0, "seq": 0}
+    assert -1 <= emotion["valence"] <= 1 and 0 <= emotion["arousal"] <= 1  # her mood rides along (mood.py)
 
 
 def test_new_text_interrupts_running_turn():

@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..prompt import APP_NAME
 from .store import MemoryStore, contained, similarity
 
 log = logging.getLogger("hikari.memory")
@@ -34,6 +35,7 @@ where they live, work or study, and things {name} said about herself that she sh
 Do not remember small talk, greetings, questions without answers, or things already in the existing memories \
 unless they changed.
 
+{name_rule}
 Today is {today}. Write dates, never "today", "tomorrow" or "next week".
 
 Existing memories (id: text):
@@ -65,7 +67,22 @@ def build_prompt(
     conversation = "\n".join(f"{who.get(m['role'], m['role'])}: {m['content']}" for m in exchanges)
     known = "\n".join(f"{mid}: {text}" for mid, text in existing) or "(none)"
     today = (now or datetime.now()).strftime("%A %-d %B %Y")
-    return PROMPT.format(name=name, existing=known, conversation=conversation, today=today)
+    names = " and ".join(f'"{n}"' for n in her_names(name))
+    name_rule = f"{names} are {name}'s names, never the user's: a user saying \"Hi {name}\" is greeting her."
+    return PROMPT.format(name=name, existing=known, conversation=conversation, today=today, name_rule=name_rule)
+
+
+def her_names(name: str) -> list[str]:
+    return [name] if name == APP_NAME else [name, APP_NAME]
+
+
+def misnames_user(text: str, name: str) -> bool:
+    """A fact that gives the user one of her names ("The user's name is Hikari"): a small model's mix-up."""
+    low = text.lower()
+    return any(
+        re.search(rf"\buser(?:'s)? (?:name is|is called|is named) {re.escape(n.lower())}\b", low)
+        for n in her_names(name)
+    )
 
 
 def parse_ops(reply: str, known_ids: set[str]) -> list[Op]:
@@ -97,12 +114,17 @@ def parse_ops(reply: str, known_ids: set[str]) -> list[Op]:
     return ops
 
 
-def apply_ops(store: MemoryStore, namespace: str, ops: list[Op], source_turn_id: str | None = None) -> list[str]:
+def apply_ops(
+    store: MemoryStore, namespace: str, ops: list[Op], source_turn_id: str | None = None, name: str | None = None
+) -> list[str]:
     """Write the operations; returns a short log of what changed. A new memory that repeats a current one is
     skipped (or, when it says more, replaces it)."""
     done: list[str] = []
     # Updates first, so an add that only repeats an update's new text is seen as already known.
     for op in sorted(ops, key=lambda o: o.op != "update"):
+        if name and misnames_user(op.text, name):
+            log.info("memory: skipped a fact that gives the user her name: %s", op.text)
+            continue
         if op.op == "update" and op.id:
             new = store.supersede(op.id, namespace, op.text, importance=op.importance, source_turn_id=source_turn_id)
             done.append(f"updated {op.id} → {new.id}: {op.text}")
@@ -137,6 +159,6 @@ async def extract(
     prompt = build_prompt(name, exchanges, [(m.id, m.text) for m in existing])
     reply = "".join([d async for d in llm.stream([{"role": "user", "content": prompt}])])
     ops = parse_ops(reply, {m.id for m in existing})
-    done = apply_ops(store, namespace, ops, source_turn_id)
+    done = apply_ops(store, namespace, ops, source_turn_id, name=name)
     log.info("memory: %d change(s) for %s%s", len(done), namespace, "".join(f"\n  {d}" for d in done))
     return done

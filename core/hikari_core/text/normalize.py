@@ -156,6 +156,17 @@ def _hi(text: str) -> str:
     return _HASH_NUM.sub(r"नंबर \1", text)
 
 
+_EMOJI = re.compile(
+    "[\U0001f000-\U0001faff\U00002600-\U000027bf\U0001f900-\U0001f9ff\U0000fe0f\U0000200d\U00002b50\U00002b55"
+    "\U0001f1e6-\U0001f1ff]+"
+)
+
+
+def strip_emoji(text: str) -> str:
+    """Text without emoji (and the joiners and variation selectors that build them)."""
+    return _EMOJI.sub("", text)
+
+
 def normalize_for_tts(text: str) -> str:
     """The words TTS should say for `text`: Devanagari text gets Hindi readings, everything else English ones."""
     if not any(c.isdigit() or c in "₹#/" for c in text) and "Rs" not in text and "INR" not in text:
