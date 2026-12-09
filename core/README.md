@@ -100,7 +100,7 @@ note). Only the numbers / chat ids on the allowlist get an answer; everyone else
 
 ```bash
 pnpm core                                # the core, as usual (any engines)
-cp core/.env.example core/.env           # fill in the tokens (core/.env is git-ignored)
+cp core/env.example core/.env           # fill in the tokens (core/.env is git-ignored)
 pnpm bridge                              # = cd core && uv run hikari-bridge
 ```
 

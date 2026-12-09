@@ -15,10 +15,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Secrets (hikari-bridge tokens): only the example is committed
+# Secrets (hikari-bridge tokens); the template is core/env.example (CI rejects any committed .env*)
 .env
 .env.*
-!.env.example
 
 # Iki character workdirs (generated parts, layers, renders)
 characters/*/iki-char/

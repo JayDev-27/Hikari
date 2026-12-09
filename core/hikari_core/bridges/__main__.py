@@ -89,9 +89,7 @@ def build(a: argparse.Namespace, env: dict[str, str] | os._Environ = os.environ)
             TelegramConfig(token=env["HIKARI_TELEGRAM_TOKEN"], allow=parse_allowlist(a.telegram_allow)), relay
         )
     if whatsapp is None and telegram is None:
-        raise ValueError(
-            "nothing to do: set HIKARI_WHATSAPP_TOKEN and/or HIKARI_TELEGRAM_TOKEN (see core/.env.example)"
-        )
+        raise ValueError("nothing to do: set HIKARI_WHATSAPP_TOKEN and/or HIKARI_TELEGRAM_TOKEN (see core/env.example)")
     return whatsapp, telegram
 
 
