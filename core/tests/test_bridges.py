@@ -1,0 +1,563 @@
+"""hikari-bridge: WhatsApp (Cloud API webhook) and Telegram (long polling) relayed through a real core.
+
+The core runs in-process on a loopback port with mock engines, so the bridge speaks the real protocol. WhatsApp and
+Telegram are fakes behind httpx.MockTransport: no network, no accounts.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import socket
+
+import httpx
+import numpy as np
+import pytest
+import uvicorn
+
+from hikari_core.bridges.__main__ import build, load_env_file, parse_args
+from hikari_core.bridges.core_client import CoreClient
+from hikari_core.bridges.relay import Relay, Seen, parse_allowlist, split_message
+from hikari_core.bridges.telegram import TelegramChannel, TelegramConfig
+from hikari_core.bridges.voice import VoiceUnavailable, decode_voice, encode_voice, ffmpeg_path
+from hikari_core.bridges.whatsapp import WEBHOOK_PATH, WhatsAppChannel, WhatsAppConfig, valid_signature
+from hikari_core.config import Config
+from hikari_core.engines import Engines
+from hikari_core.engines.mock import MockLLM, MockSTT, MockTTS
+from hikari_core.server import create_app
+
+OWNER = "919876543210"
+STRANGER = "15550001111"
+PHONE_ID = "1234567890"
+SECRET = "app-secret-for-tests"
+VERIFY = "verify-me"
+TG_TOKEN = "123456:TEST-token"
+TG_OWNER = "424242"
+
+
+# ---------- fixtures ----------
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class CountingLLM(MockLLM):
+    def __init__(self) -> None:
+        super().__init__(delay=0.001)
+        self.calls: list[list[dict]] = []
+
+    async def stream(self, messages):
+        self.calls.append(messages)
+        async for d in super().stream(messages):
+            yield d
+
+
+@pytest.fixture
+async def core():
+    """A real core (mock engines) on a free loopback port; yields (ws url, llm, hub)."""
+    llm = CountingLLM()
+    app = create_app(Config(engines="mock"), engines=Engines(stt=MockSTT(), llm=llm, tts=MockTTS()), warmup=False)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="on"))
+    task = asyncio.create_task(server.serve())
+    for _ in range(200):
+        if server.started:
+            break
+        await asyncio.sleep(0.02)
+    yield f"ws://127.0.0.1:{port}/ws", llm, app.state.hub
+    server.should_exit = True
+    await task
+
+
+class FakeAPI:
+    """Records every request; answers with `handler(request)` or a generic success."""
+
+    def __init__(self, handler=None) -> None:
+        self.requests: list[httpx.Request] = []
+        self.handler = handler
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.handler:
+            r = self.handler(request)
+            if r is not None:
+                return r
+        return httpx.Response(200, json={"ok": True, "result": True, "messages": [{"id": "wamid.out"}]})
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self))
+
+    def json_bodies(self, path_end: str) -> list[dict]:
+        return [json.loads(r.content) for r in self.requests if r.url.path.endswith(path_end) and r.content[:1] == b"{"]
+
+
+async def fake_decode(data: bytes) -> np.ndarray:
+    assert data == b"OGG-VOICE"
+    return np.zeros(16000 * 2, dtype=np.float32)  # 2 s of "speech": MockSTT hears "(mock) 2.0 seconds of speech"
+
+
+async def fake_encode(pcm: bytes, rate: int) -> bytes:
+    assert len(pcm) > 0 and rate > 0
+    return b"OGG-REPLY"
+
+
+def whatsapp(api: FakeAPI, core_url: str, **kw) -> WhatsAppChannel:
+    cfg = WhatsAppConfig(
+        token="wa-token", phone_number_id=PHONE_ID, app_secret=SECRET, verify_token=VERIFY, allow=frozenset({OWNER})
+    )
+    relay = Relay(CoreClient(core_url, timeout_s=20), decode=fake_decode, encode=fake_encode, **kw)
+    return WhatsAppChannel(cfg, relay, http=api.client())
+
+
+def telegram(api: FakeAPI, core_url: str, **kw) -> TelegramChannel:
+    relay = Relay(CoreClient(core_url, timeout_s=20), decode=fake_decode, encode=fake_encode, **kw)
+    return TelegramChannel(TelegramConfig(token=TG_TOKEN, allow=frozenset({TG_OWNER})), relay, http=api.client())
+
+
+def wa_body(sender: str, message: dict, phone_id: str = PHONE_ID, msg_id: str = "wamid.in1") -> bytes:
+    msg = {"from": sender, "id": msg_id, "timestamp": "1765280000", **message}
+    return json.dumps(
+        {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "id": "WABA",
+                    "changes": [
+                        {
+                            "field": "messages",
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "metadata": {"display_phone_number": "15550009999", "phone_number_id": phone_id},
+                                "contacts": [{"wa_id": sender, "profile": {"name": "x"}}],
+                                "messages": [msg],
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+    ).encode()
+
+
+def sign(body: bytes, secret: str = SECRET) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+async def post_webhook(ch: WhatsAppChannel, body: bytes, signature: str | None) -> httpx.Response:
+    headers = {"content-type": "application/json"}
+    if signature is not None:
+        headers["x-hub-signature-256"] = signature
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ch.app()), base_url="http://bridge") as c:
+        r = await c.post(WEBHOOK_PATH, content=body, headers=headers)
+    if ch.tasks:
+        await asyncio.wait_for(asyncio.gather(*ch.tasks), 20)
+    return r
+
+
+def sent_texts(api: FakeAPI) -> list[str]:
+    return [b["text"]["body"] for b in api.json_bodies("/messages") if b.get("type") == "text"]
+
+
+# ---------- WhatsApp ----------
+
+
+async def test_whatsapp_webhook_verification():
+    ch = whatsapp(FakeAPI(), "ws://127.0.0.1:1/ws")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ch.app()), base_url="http://bridge") as c:
+        ok = await c.get(
+            WEBHOOK_PATH, params={"hub.mode": "subscribe", "hub.verify_token": VERIFY, "hub.challenge": "1158201444"}
+        )
+        bad = await c.get(
+            WEBHOOK_PATH, params={"hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "1158201444"}
+        )
+        wrong_mode = await c.get(
+            WEBHOOK_PATH, params={"hub.mode": "x", "hub.verify_token": VERIFY, "hub.challenge": "1"}
+        )
+    assert ok.status_code == 200 and ok.text == "1158201444"
+    assert bad.status_code == 403 and "1158201444" not in bad.text
+    assert wrong_mode.status_code == 403
+
+
+def test_signature_check():
+    body = b'{"a":1}'
+    assert valid_signature(SECRET, body, sign(body))
+    assert not valid_signature(SECRET, body, sign(body, "other-secret"))
+    assert not valid_signature(SECRET, body + b" ", sign(body))
+    assert not valid_signature(SECRET, body, None)
+    assert not valid_signature(SECRET, body, hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest())  # no prefix
+
+
+@pytest.mark.parametrize("signature", [None, "sha256=deadbeef", "forged"])
+async def test_whatsapp_rejects_bad_signature(core, signature):
+    url, llm, _ = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    r = await post_webhook(ch, wa_body(OWNER, {"type": "text", "text": {"body": "hi"}}), signature)
+    assert r.status_code == 401
+    assert not llm.calls and not api.requests
+
+
+async def test_whatsapp_signed_with_wrong_secret_is_rejected(core):
+    url, llm, _ = core
+    api = FakeAPI()
+    body = wa_body(OWNER, {"type": "text", "text": {"body": "hi"}})
+    r = await post_webhook(whatsapp(api, url), body, sign(body, "not-the-app-secret"))
+    assert r.status_code == 401 and not llm.calls and not api.requests
+
+
+async def test_whatsapp_ignores_senders_not_on_the_allowlist(core, caplog):
+    url, llm, _ = core
+    api = FakeAPI()
+    body = wa_body(STRANGER, {"type": "text", "text": {"body": "hi"}})
+    with caplog.at_level(logging.INFO, "hikari.bridge.whatsapp"):
+        r = await post_webhook(whatsapp(api, url), body, sign(body))
+    assert r.status_code == 200  # acknowledged, so Meta doesn't retry, but never answered
+    assert not llm.calls and not api.requests
+    assert STRANGER in caplog.text
+
+
+async def test_whatsapp_ignores_other_phone_numbers(core):
+    url, llm, _ = core
+    api = FakeAPI()
+    body = wa_body(OWNER, {"type": "text", "text": {"body": "hi"}}, phone_id="999")
+    r = await post_webhook(whatsapp(api, url), body, sign(body))
+    assert r.status_code == 200 and not llm.calls and not api.requests
+
+
+async def test_whatsapp_text_round_trip(core):
+    url, llm, hub = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    body = wa_body(OWNER, {"type": "text", "text": {"body": "echo: Hello from my phone!"}})
+    r = await post_webhook(ch, body, sign(body))
+    assert r.status_code == 200
+    assert llm.calls[-1][-1]["content"].startswith("echo: Hello from my phone!")
+    assert sent_texts(api) == ["Hello from my phone!"]
+    sent = api.json_bodies("/messages")
+    assert sent[0] == {
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "message_id": "wamid.in1",
+        "typing_indicator": {"type": "text"},
+    }
+    reply = sent[-1]
+    assert reply["to"] == OWNER and reply["messaging_product"] == "whatsapp"
+    assert all(req.headers["authorization"] == "Bearer wa-token" for req in api.requests)
+    assert api.requests[-1].url.path == f"/v23.0/{PHONE_ID}/messages"
+    # The exchange is in the core's history, shared with the desktop app.
+    assert hub.history["hikari"][-2:] == [
+        {"role": "user", "content": "echo: Hello from my phone!"},
+        {"role": "assistant", "content": "Hello from my phone!"},
+    ]
+
+
+async def test_whatsapp_answers_a_retried_message_once(core):
+    url, llm, _ = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    body = wa_body(OWNER, {"type": "text", "text": {"body": "echo: once"}})
+    await post_webhook(ch, body, sign(body))
+    await post_webhook(ch, body, sign(body))
+    assert len(llm.calls) == 1 and sent_texts(api) == ["once"]
+
+
+async def test_whatsapp_ignores_status_updates(core):
+    url, llm, _ = core
+    api = FakeAPI()
+    body = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "field": "messages",
+                            "value": {"metadata": {"phone_number_id": PHONE_ID}, "statuses": [{"status": "read"}]},
+                        }
+                    ]
+                }
+            ]
+        }
+    ).encode()
+    r = await post_webhook(whatsapp(api, url), body, sign(body))
+    assert r.status_code == 200 and not llm.calls and not api.requests
+
+
+async def test_whatsapp_voice_note_round_trip(core):
+    url, llm, _ = core
+
+    def media(request: httpx.Request):
+        if request.url.path.endswith("/MEDIA42"):
+            return httpx.Response(200, json={"url": "https://lookaside.example/voice?id=42"})
+        if request.url.host == "lookaside.example":
+            return httpx.Response(200, content=b"OGG-VOICE")
+        if request.url.path.endswith("/media"):
+            return httpx.Response(200, json={"id": "UPLOADED7"})
+        return None
+
+    api = FakeAPI(media)
+    ch = whatsapp(api, url)
+    body = wa_body(
+        OWNER, {"type": "audio", "audio": {"id": "MEDIA42", "mime_type": "audio/ogg; codecs=opus", "voice": True}}
+    )
+    await post_webhook(ch, body, sign(body))
+    assert llm.calls[-1][-1]["content"].startswith("(mock) 2.0 seconds of speech")
+    assert sent_texts(api) == ["Hi! It's really nice to hear your voice. What are we doing today?"]
+    upload = next(r for r in api.requests if r.url.path.endswith("/media"))
+    assert b"OGG-REPLY" in upload.content and b"audio/ogg" in upload.content
+    voice = [b for b in api.json_bodies("/messages") if b.get("type") == "audio"]
+    assert voice == [
+        {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": OWNER,
+            "type": "audio",
+            "audio": {"id": "UPLOADED7"},
+        }
+    ]
+    # the media download carried the token (Meta's media URLs need it too)
+    assert all(r.headers.get("authorization") == "Bearer wa-token" for r in api.requests)
+
+
+async def test_whatsapp_tells_the_owner_when_the_core_is_down():
+    api = FakeAPI()
+    ch = whatsapp(api, f"ws://127.0.0.1:{_free_port()}/ws")
+    body = wa_body(OWNER, {"type": "text", "text": {"body": "hello?"}})
+    await post_webhook(ch, body, sign(body))
+    assert len(sent_texts(api)) == 1 and "pnpm core" in sent_texts(api)[0]
+
+
+def test_whatsapp_config_fails_closed():
+    with pytest.raises(ValueError, match="HIKARI_WHATSAPP_ALLOW"):
+        WhatsAppConfig(token="t", phone_number_id="1", app_secret="s", verify_token="v", allow=frozenset())
+    with pytest.raises(ValueError, match="HIKARI_WHATSAPP_APP_SECRET"):
+        WhatsAppConfig(token="t", phone_number_id="1", app_secret="", verify_token="v", allow=frozenset({OWNER}))
+    assert "secret" not in repr(
+        WhatsAppConfig(token="t", phone_number_id="1", app_secret="secret", verify_token="v", allow=frozenset({"1"}))
+    )
+
+
+# ---------- Telegram ----------
+
+
+def tg_updates(*messages: dict, start: int = 100):
+    """A getUpdates handler that returns `messages` once, then nothing."""
+    state = {"served": False}
+
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("/getUpdates"):
+            if state["served"]:
+                return httpx.Response(200, json={"ok": True, "result": []})
+            state["served"] = True
+            return httpx.Response(
+                200,
+                json={"ok": True, "result": [{"update_id": start + i, "message": m} for i, m in enumerate(messages)]},
+            )
+        if request.url.path.endswith("/getFile"):
+            return httpx.Response(200, json={"ok": True, "result": {"file_id": "F1", "file_path": "voice/file_7.oga"}})
+        if "/file/bot" in request.url.path:
+            return httpx.Response(200, content=b"OGG-VOICE")
+        return None
+
+    return handler
+
+
+def tg_message(chat: str, **kw) -> dict:
+    return {
+        "message_id": 7,
+        "date": 1765280000,
+        "chat": {"id": int(chat), "type": "private"},
+        "from": {"id": int(chat), "username": "u"},
+        **kw,
+    }
+
+
+async def test_telegram_text_round_trip(core):
+    url, llm, hub = core
+    api = FakeAPI(tg_updates(tg_message(TG_OWNER, text="echo: Hi from Telegram")))
+    ch = telegram(api, url)
+    assert await ch.poll_once(timeout=0) == 1
+    assert ch.offset == 101
+    sent = api.json_bodies("/sendMessage")
+    assert sent == [{"chat_id": TG_OWNER, "text": "Hi from Telegram"}]
+    assert api.json_bodies("/sendChatAction") == [{"chat_id": TG_OWNER, "action": "typing"}]
+    assert all(f"/bot{TG_TOKEN}/" in r.url.path for r in api.requests)
+    # the next poll confirms the update with the offset
+    await ch.poll_once(timeout=0)
+    assert api.json_bodies("/getUpdates")[-1]["offset"] == 101
+    assert hub.history["hikari"][-1] == {"role": "assistant", "content": "Hi from Telegram"}
+
+
+async def test_telegram_ignores_chats_not_on_the_allowlist(core, caplog):
+    url, llm, _ = core
+    api = FakeAPI(tg_updates(tg_message("999", text="hello")))
+    with caplog.at_level(logging.INFO, "hikari.bridge.telegram"):
+        await telegram(api, url).poll_once(timeout=0)
+    assert not llm.calls
+    assert [r.url.path.rsplit("/", 1)[-1] for r in api.requests] == ["getUpdates"]
+    assert "999" in caplog.text
+
+
+async def test_telegram_voice_note_round_trip(core):
+    url, llm, _ = core
+    api = FakeAPI(tg_updates(tg_message(TG_OWNER, voice={"file_id": "F1", "duration": 2, "mime_type": "audio/ogg"})))
+    await telegram(api, url).poll_once(timeout=0)
+    assert llm.calls[-1][-1]["content"].startswith("(mock) 2.0 seconds of speech")
+    assert api.json_bodies("/sendMessage")[0]["text"].startswith("Hi! It's really nice")
+    voice = next(r for r in api.requests if r.url.path.endswith("/sendVoice"))
+    assert b"OGG-REPLY" in voice.content and TG_OWNER.encode() in voice.content
+
+
+async def test_telegram_voice_replies_off(core):
+    url, _, _ = core
+    api = FakeAPI(tg_updates(tg_message(TG_OWNER, voice={"file_id": "F1"})))
+    await telegram(api, url, voice_replies="off").poll_once(timeout=0)
+    assert api.json_bodies("/sendMessage") and not any(r.url.path.endswith("/sendVoice") for r in api.requests)
+
+
+async def test_telegram_start_command_does_not_reach_the_core(core):
+    url, llm, _ = core
+    api = FakeAPI(tg_updates(tg_message(TG_OWNER, text="/start")))
+    await telegram(api, url).poll_once(timeout=0)
+    assert not llm.calls and "Hikari" in api.json_bodies("/sendMessage")[0]["text"]
+
+
+async def test_telegram_errors_never_log_the_token(caplog):
+    api = FakeAPI(lambda r: httpx.Response(401, json={"ok": False, "description": "Unauthorized"}))
+    ch = telegram(api, "ws://127.0.0.1:1/ws")
+    with pytest.raises(httpx.HTTPStatusError) as e:
+        await ch.poll_once(timeout=0)
+    assert TG_TOKEN not in ch._redact(e.value) and "Unauthorized" in str(e.value)
+    assert ch._redact(f"https://api.telegram.org/bot{TG_TOKEN}/getMe") == "https://api.telegram.org/bot<token>/getMe"
+
+
+def test_telegram_config_fails_closed():
+    with pytest.raises(ValueError, match="HIKARI_TELEGRAM_ALLOW"):
+        TelegramConfig(token="t")
+
+
+# ---------- shared ----------
+
+
+async def test_messages_from_both_platforms_are_answered_in_order(core):
+    url, llm, _ = core
+    client = CoreClient(url, timeout_s=20)
+    replies = await asyncio.gather(*(client.ask_text(f"echo: number {i}") for i in range(4)))
+    assert [r.text for r in replies] == [f"number {i}" for i in range(4)]
+    assert all(r.reason == "complete" for r in replies)
+
+
+def test_split_message():
+    text = ("This is a sentence. " * 30).strip()
+    parts = split_message(text, 100)
+    assert all(len(p) <= 100 for p in parts) and " ".join(parts) == text
+    assert all(p.endswith(".") for p in parts)
+    assert split_message("short", 100) == ["short"]
+    assert split_message("x" * 250, 100) == ["x" * 100, "x" * 100, "x" * 50]
+
+
+def test_parse_allowlist():
+    assert parse_allowlist("+91 98765-43210, 15550001111;  ") == frozenset({OWNER, "15550001111"})
+    assert parse_allowlist(None) == frozenset()
+
+
+def test_seen_drops_repeats_and_forgets_old_ids():
+    s = Seen(size=2)
+    assert s.add("a") and not s.add("a") and s.add("b") and s.add("c") and s.add("a")
+
+
+def test_cli_enables_platforms_by_token():
+    env = {"HIKARI_TELEGRAM_TOKEN": TG_TOKEN}
+    wa, tg = build(parse_args(["--telegram-allow", TG_OWNER]), env)
+    assert wa is None and tg is not None and tg.cfg.allow == {TG_OWNER}
+    with pytest.raises(ValueError, match="nothing to do"):
+        build(parse_args([]), {})
+    with pytest.raises(ValueError, match="HIKARI_WHATSAPP_APP_SECRET"):
+        build(
+            parse_args(["--whatsapp-allow", OWNER, "--whatsapp-phone-number-id", PHONE_ID]),
+            {"HIKARI_WHATSAPP_TOKEN": "t"},
+        )
+
+
+@pytest.mark.skipif(ffmpeg_path() is None, reason="ffmpeg isn't installed")
+async def test_voice_codec_round_trip():
+    t = np.arange(24000) / 24000
+    pcm = (0.3 * np.sin(2 * np.pi * 440 * t) * 32767).astype("<i2").tobytes()
+    ogg = await encode_voice(pcm, 24000)
+    assert ogg[:4] == b"OggS" and b"OpusHead" in ogg[:200]
+    back = await decode_voice(ogg)
+    assert abs(len(back) - 16000) < 1600 and np.abs(back).max() > 0.1
+    with pytest.raises(VoiceUnavailable):
+        await decode_voice(b"not audio")
+
+
+def test_env_file(tmp_path):
+    f = tmp_path / ".env"
+    f.write_text(
+        "# comment\nexport HIKARI_TELEGRAM_TOKEN='123:abc'\nHIKARI_TELEGRAM_ALLOW = 42, 43\n"
+        'HIKARI_CORE_URL="ws://x/ws"\nEMPTY=\nnot a line\n'
+    )
+    env = {"HIKARI_CORE_URL": "ws://already-set/ws"}
+    assert load_env_file(f, env) == 2
+    assert env == {
+        "HIKARI_CORE_URL": "ws://already-set/ws",
+        "HIKARI_TELEGRAM_TOKEN": "123:abc",
+        "HIKARI_TELEGRAM_ALLOW": "42, 43",
+    }
+    assert load_env_file(tmp_path / "missing", env) == 0
+
+
+async def test_whatsapp_profile_photo_upload():
+    def meta(request: httpx.Request):
+        if request.url.path.endswith("/APP1/uploads"):
+            return httpx.Response(200, json={"id": "upload:SESSION"})
+        if request.url.path.endswith("/upload:SESSION"):
+            return httpx.Response(200, json={"h": "HANDLE"})
+        return None
+
+    api = FakeAPI(meta)
+    await whatsapp(api, "ws://127.0.0.1:1/ws").set_profile_photo(b"\xff\xd8JPEG", "APP1")
+    opened, sent, profile = api.requests
+    assert opened.url.params["file_length"] == "6" and opened.url.params["file_type"] == "image/jpeg"
+    assert "wa-token" not in str(opened.url)  # the token travels in a header, never in a URL
+    assert sent.headers["authorization"] == "OAuth wa-token" and sent.headers["file_offset"] == "0"
+    assert sent.content == b"\xff\xd8JPEG"
+    assert profile.url.path == f"/v23.0/{PHONE_ID}/whatsapp_business_profile"
+    assert json.loads(profile.content) == {"messaging_product": "whatsapp", "profile_picture_handle": "HANDLE"}
+
+
+@pytest.mark.skipif(ffmpeg_path() is None, reason="ffmpeg isn't installed")
+async def test_reze_avatar_becomes_a_square_jpeg():
+    from hikari_core.bridges.__main__ import DEFAULT_PHOTO
+    from hikari_core.bridges.voice import profile_jpeg
+
+    jpeg = await profile_jpeg(DEFAULT_PHOTO.read_bytes())
+    assert jpeg[:2] == b"\xff\xd8" and len(jpeg) > 10_000
+
+
+async def test_whatsapp_logs_failed_deliveries(core, caplog):
+    url, llm, _ = core
+    status = {"status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]}
+    body = json.dumps(
+        {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "field": "messages",
+                            "value": {"metadata": {"phone_number_id": PHONE_ID}, "statuses": [status]},
+                        }
+                    ]
+                }
+            ]
+        }
+    ).encode()
+    with caplog.at_level(logging.WARNING, "hikari.bridge.whatsapp"):
+        r = await post_webhook(whatsapp(FakeAPI(), url), body, sign(body))
+    assert r.status_code == 200 and not llm.calls
+    assert "131047: Re-engagement message" in caplog.text
