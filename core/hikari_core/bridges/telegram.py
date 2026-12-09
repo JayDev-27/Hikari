@@ -107,9 +107,6 @@ class TelegramChannel:
         text = msg.get("text")
         voice = msg.get("voice") or msg.get("audio")
         if text is not None:
-            if text.strip() in ("/start", "/help"):
-                await self.send_text(chat, "Hi, it's Hikari! Just talk to me: text or voice notes.")
-                return
             await self.typing(chat)
             await self.relay.handle(self, chat, text=text)
         elif voice:

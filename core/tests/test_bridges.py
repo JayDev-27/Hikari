@@ -19,6 +19,7 @@ import pytest
 import uvicorn
 
 from hikari_core.bridges.__main__ import build, load_env_file, parse_args
+from hikari_core.bridges.commands import load_packs, parse_command
 from hikari_core.bridges.core_client import CoreClient
 from hikari_core.bridges.relay import Relay, Seen, parse_allowlist, split_message
 from hikari_core.bridges.telegram import TelegramChannel, TelegramConfig
@@ -561,3 +562,87 @@ async def test_whatsapp_logs_failed_deliveries(core, caplog):
         r = await post_webhook(whatsapp(FakeAPI(), url), body, sign(body))
     assert r.status_code == 200 and not llm.calls
     assert "131047: Re-engagement message" in caplog.text
+
+
+# ---------- chat commands ----------
+
+
+def test_parse_command():
+    assert parse_command("/Persona  reze ") == ("persona", "reze")
+    assert parse_command("/help@HikariBot") == ("help", "")
+    assert parse_command("hello /help") is None
+    assert parse_command("/") is None and parse_command("/123") is None and parse_command(None) is None
+
+
+def make_packs(root) -> None:
+    for pid, name, persona in (("reze", "Reze", "# Reze\nBomb girl."), ("makima", "Makima", "# Makima\nControl.")):
+        (root / pid).mkdir()
+        (root / pid / "character.json").write_text(
+            json.dumps({"id": pid, "displayName": name, "persona": "persona.md", "defaultLanguage": "hinglish"})
+        )
+        (root / pid / "persona.md").write_text(persona)
+    (root / "broken").mkdir()
+    (root / "broken" / "character.json").write_text("{not json")
+
+
+def test_load_packs_skips_broken(tmp_path):
+    make_packs(tmp_path)
+    packs = load_packs(tmp_path)
+    assert sorted(packs) == ["makima", "reze"]
+    assert packs["reze"].display_name == "Reze" and "Bomb girl" in packs["reze"].persona
+
+
+def test_real_character_packs_load():
+    packs = load_packs()
+    assert "reze" in packs and packs["reze"].persona
+
+
+def wa_text(text: str, msg_id: str) -> bytes:
+    return wa_body(OWNER, {"type": "text", "text": {"body": text}}, msg_id=msg_id)
+
+
+async def test_help_and_unknown_commands(core):
+    url, llm, _ = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    body = wa_text("/help", "wamid.c1")
+    await post_webhook(ch, body, sign(body))
+    assert not llm.calls and "/persona" in sent_texts(api)[0]
+    body = wa_text("/shrug ok", "wamid.c2")  # not a bridge command: Hikari gets it
+    await post_webhook(ch, body, sign(body))
+    assert llm.calls[-1][-1]["content"] == "/shrug ok"
+
+
+async def test_persona_lists_and_switches(core, tmp_path):
+    url, llm, hub = core
+    make_packs(tmp_path)
+    api = FakeAPI()
+    ch = whatsapp(api, url, packs=lambda: load_packs(tmp_path))
+    for i, text in enumerate(("/persona", "/persona nobody", "/persona Makima", "/status", "echo: hi")):
+        body = wa_text(text, f"wamid.p{i}")
+        await post_webhook(ch, body, sign(body))
+    listing, unknown, switched, status, reply = sent_texts(api)
+    assert listing.startswith("Characters: makima, reze")
+    assert "nobody" in unknown
+    assert switched == "Switched to Makima."
+    assert hub.character.id == "makima" and "Control." in hub.character.persona
+    assert "online" in status and "Makima" in status
+    assert reply == "hi" and "Control." in llm.calls[-1][0]["content"]  # her next turn uses the new persona
+
+
+async def test_voice_command_overrides_per_chat(core):
+    url, llm, _ = core
+    api = FakeAPI(tg_updates(tg_message(TG_OWNER, text="/voice on"), tg_message(TG_OWNER, text="echo: hey")))
+    ch = telegram(api, url, voice_replies="off")
+    await ch.poll_once(timeout=0)
+    assert api.json_bodies("/sendMessage")[0]["text"] == "Voice replies: always."
+    assert any(r.url.path.endswith("/sendVoice") for r in api.requests)  # a text message got a voice note back
+    assert ch.relay.voice_mode(ch, "other-chat") == "off"
+
+
+async def test_status_when_core_is_down():
+    api = FakeAPI()
+    ch = whatsapp(api, "ws://127.0.0.1:1/ws")
+    body = wa_text("/status", "wamid.s1")
+    await post_webhook(ch, body, sign(body))
+    assert "pnpm core" in sent_texts(api)[0] and "Voice replies: mirror" in sent_texts(api)[0]
