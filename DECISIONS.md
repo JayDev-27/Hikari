@@ -16,6 +16,14 @@ WebKit may restore the context, then reloads the character on a fresh canvas: wh
 because it reloads through the same path as a character switch. Checked in a browser with `WEBGL_lose_context`: the old
 canvas goes, a working one replaces it, and she's back within 2 s.
 
+Follow-up the same day: in the real app, a loss that WebKit restored straight away started the in-place reload, which
+then never finished, so she vanished and only her caption bubble was left. So the stage now also starts an 8 s
+watchdog: if she isn't attached again by then, it reloads the whole stage page (fresh JS heap and contexts), which
+reconnects to the core within about a second. The same test showed the 4B model filling a name slot with a placeholder
+("at 3 a.m., [name].", read as "3 a.m., .") or, when told to just say "you", with "you, you". The system prompt now
+says not to address the user by name until they've given it, and the text pipeline drops a comma left dangling before
+end punctuation.
+
 ## 2026-12-10 — She speaks first: welcome back and check-ins (B; M7 proactive scheduler)
 
 `core/hikari_core/proactive.py`, all in the core, no protocol change. Every 15 s the core reads macOS's idle time (time

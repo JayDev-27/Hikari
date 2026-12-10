@@ -175,3 +175,42 @@ def test_dropped_tags_and_emoji_leave_no_double_space():
         until(ws, lambda f: f["type"] == "tts.end", frames)
     said = "".join(f["payload"]["delta"] for f in frames if f["type"] == "llm.token")
     assert said == "Got it! Just tap Allow. Then we start."
+
+
+class Deltas(MockLLM):
+    """Streams exactly these deltas (how a real model splits commas and tags into tokens)."""
+
+    def __init__(self, deltas):
+        super().__init__(reply="")
+        self.deltas = deltas
+
+    async def stream(self, messages):
+        for d in self.deltas:
+            yield d
+
+
+def said_for(deltas):
+    from hikari_core.server import create_app
+
+    app = create_app(
+        Config(engines="mock", memory=False),
+        engines=Engines(stt=MockSTT(), llm=Deltas(deltas), tts=MockTTS()),
+        warmup=False,
+    )
+    frames: list[dict] = []
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json(env("hello", {"role": "ui", "protocolVersion": PROTOCOL_VERSION}))
+        ws.receive_json()
+        ws.send_json(env("text.in", {"text": "hi"}))
+        until(ws, lambda f: f["type"] == "tts.end", frames)
+    return "".join(f["payload"]["delta"] for f in frames if f["type"] == "llm.token")
+
+
+def test_a_dropped_name_placeholder_leaves_no_dangling_comma():
+    # "Welcome back, [name]!" with the unknown tag dropped used to read "Welcome back, !"
+    assert said_for(["Welcome back", ",", " ", "[name]", "!", " Missed you."]) == "Welcome back! Missed you."
+    assert said_for(["Up at 3 a.m., [user]. Fun", "."]) == "Up at 3 a.m.. Fun."
+    # ordinary commas are untouched, whether streamed alone or inside a token
+    assert said_for(["Oh", ",", " nice", "! Well,", " sure", ",", "maybe."]) == "Oh, nice! Well, sure,maybe."
+    assert said_for(["Oh, [joy] nice."]) == "Oh, nice."
+    assert said_for(["It ends on a comma", ","]) == "It ends on a comma,"

@@ -55,6 +55,9 @@ def language_hint(language: str, user_text: str) -> str | None:
 # the right sentence and character offset through sentence splitting.
 _MARK_BASE = 0xE000
 _SPACES = re.compile(r" {2,}")
+# A comma left before end punctuation: "at 3 a.m., [name]." with the unknown tag dropped reads "at 3 a.m., ."
+_ORPHAN_COMMA = re.compile(r",\s*(?=[.!?…])")
+_TRAILING_COMMA = re.compile(r",\s*$")
 _MARK = re.compile("[-]")
 
 
@@ -199,15 +202,28 @@ class Turn:
             splitter = SentenceSplitter()
             first = True
             spaced = [False]  # the text sent so far ends with a space
+            held = [""]  # a trailing comma held back until the next text shows it isn't left dangling
 
-            async def handle(items: list[str | Cue]) -> None:
+            async def handle(items: list[str | Cue], final: bool = False) -> None:
                 for item in items:
                     if isinstance(item, Cue):
                         cues.append(item)
                         piece = chr(_MARK_BASE + len(cues) - 1)
                     else:
                         # Small models add emoji despite the prompt: TTS can't say them and captions show what's said.
-                        piece = item = _SPACES.sub(" ", strip_emoji(item))
+                        piece = item = _ORPHAN_COMMA.sub("", _SPACES.sub(" ", strip_emoji(item)))
+                        if held[0] and not item.strip() and not final:
+                            held[0] += item  # spaces after a held comma wait with it
+                            continue
+                        if held[0] and item.strip():
+                            if item.lstrip()[:1] not in (".", "!", "?", "…"):  # not dangling after all
+                                gap = " " if held[0] != "," and not item.startswith(" ") else ""
+                                item = "," + gap + item
+                            held[0] = ""
+                            piece = item
+                        if not final and (m := _TRAILING_COMMA.search(item)):
+                            held[0] = m.group(0)  # "," or ", "
+                            piece = item = item[: m.start()]
                         # A dropped tag or emoji between two spaces ("got it! [joy] Just") would leave a double space.
                         if item.startswith(" ") and spaced[0]:
                             piece = item = item.lstrip(" ")
@@ -230,6 +246,9 @@ class Turn:
                         await self.emit("latency.mark", {"stage": "llm_first_token", "ms": self._ms()})
                     await handle(tags.feed(delta))
                 await handle(tags.flush())
+                if held[0]:  # the reply ended on a comma: say it as written
+                    held[0], last = "", held[0]
+                    await handle([last], final=True)
                 for s in splitter.flush():
                     await sentences.put(s)
             finally:
