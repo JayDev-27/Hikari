@@ -50,7 +50,11 @@ With an empty `HF_HOME` and an Ollama model not yet pulled, it downloaded 717 MB
 was ready in 74 s, and `console --say "hi"` got a spoken reply. With Ollama unreachable, `/health` said
 `not_running` and the turn's error said to open Ollama or add a cloud key. The bundled copy inside the built `Hikari.app`, copied
 out of the repo to a 163-byte-deep folder and started the same way, was ready in 12.5 s. It answered "hi" and a
-Hindi sentence with speech, and wrote nothing into the bundle.
+Hindi sentence with speech, and wrote nothing into the bundle. The app itself, opened from that copy:
+`core_supervisor` logged `started pid … (…/Hikari.app/Contents/Resources/hikari-core/bin/hikari-core …)`, port
+8765 answered, the UI connected (`hello from ui`), models were ready in 12.7 s, and `console --say "hi"` got a
+spoken reply. Quitting the app normally stopped the core (`core: stopping`, port freed). A SIGTERM to the app
+doesn't stop it, because the supervisor stops the core on `RunEvent::Exit` only. That's the case for any build.
 
 Not yet: Developer ID signing + notarisation. Signing will need `--deep`/per-file signing of the runtime's 246
 Mach-O files, plus the hardened-runtime entitlements Python needs (`allow-unsigned-executable-memory` for
