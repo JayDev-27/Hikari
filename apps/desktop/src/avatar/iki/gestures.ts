@@ -55,12 +55,23 @@ export function foldClap(up: number, gap: number, depthId = "ParamChengClapDepth
   return { ParamElbowL: elbow, ParamElbowR: elbow, [depthId]: depth, [palmId]: palm, ParamArmL: arm, ParamArmR: arm };
 }
 
-function clapBeat(t: number, depthId?: string, palmId?: string): Pose {
+function chestClapBeat(t: number): Pose {
+  const up = smoother(t / 0.2) * smoother((1 - t) / 0.2);
+  const beat = smoother((t - 0.2) / 0.04) * smoother((0.8 - t) / 0.04);
+  const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
+  const top = smoother((up - 0.75) / 0.25);
+  const clap = up * (1 - 0.14 * gap);
+  const depth = smoother(up / 0.3) * (1 - top);
+  const palm = smoother((up - 0.8) / 0.03);
+  return { ParamClap: clap, ParamClapDepth: depth, ParamClapPalm: palm, ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
+}
+
+function clapBeat(t: number): Pose {
   const up = smoother(t / 0.2) * smoother((1 - t) / 0.2);
   const beat = smoother((t - 0.2) / 0.04) * smoother((0.8 - t) / 0.04);
   // Contact at t = 0.35, 0.5, 0.65: the hands bounce straight off each other, as a clap does.
   const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
-  return { ...foldClap(up, gap, depthId, palmId), ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
+  return { ...foldClap(up, gap), ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
 }
 
 /**
@@ -249,9 +260,9 @@ export const GESTURES: Record<string, Gesture> = {
       ParamLegShift: 0.45 * dip,
     };
   } },
-  /** clap on Makima, Reze, and Rize's elbow-fold rigs: hands up, three quick claps at chest height, hands down. */
-  "clap-chest": { dur: 2.4, timed: true, expression: "laugh", pose: (t) => clapBeat(t, "ParamClapDepth", "ParamClapPalm") },
-  "clap-fold": { dur: 2.4, timed: true, expression: "laugh", pose: (t) => clapBeat(t) },
+  /** clap on Makima, Reze, and Rize's IK-calibrated clap rigs: hands up, three quick claps at chest height, hands down. */
+  "clap-chest": { dur: 2.4, timed: true, expression: "laugh", pose: chestClapBeat },
+  "clap-fold": { dur: 2.4, timed: true, expression: "laugh", pose: clapBeat },
   /** The sheepish neck rub: the hand comes up across the chest to the back of the neck (needs the elbow to fold
    *  inward to 170°, dev/iki-pipeline/elbow-in.mjs) and rubs it, head tilted, a sheepish grin. */
   "signature-sheepish": { dur: 3.4, pose: (t) => {
@@ -475,7 +486,7 @@ export function resolveGesture(name: string, armMax: number, elbowMin: number, e
   if (raised && name === "wave") return "wave-raised";
   // Palms meet only with the elbow fold plus a forearm that foreshortens on the way up (Cheng Xiaoshi, Makima, Reze, Rize).
   if (elbowMax >= 168 && declares("ParamChengClapDepth") && name === "clap") return "clap-fold";
-  if (elbowMax >= 168 && declares("ParamClapDepth") && declares("ParamClapPalm") && name === "clap") return "clap-chest";
+  if (declares("ParamClap") && declares("ParamClapDepth") && declares("ParamClapPalm") && name === "clap") return "clap-chest";
   // Lu Guang: his right hand turns palm-down (ParamLuPalm) to clap onto his upturned left palm; his chin lift
   // (ParamLuThought) carries the hand-to-face gestures his short forearms can't reach from the elbow.
   if (declares("ParamLuPalm") && name === "clap") return "clap-palm-down";

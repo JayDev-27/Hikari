@@ -81,7 +81,7 @@ for (const side of SIDES) {
 
   // Mirror the hand about the wrist axis (palm to the other side), then bend it at the wrist: each output pixel
   // below the cuff samples the mirrored hand rotated about the wrist point (bilinear).
-  const dir = axis > W / 2 ? 1 : -1; // fingertips swing toward the crop's middle
+  const dir = side === "L" ? 1 : -1; // bend outward from the folded forearm so the palm stands vertical
   const cos = Math.cos(wrist), sin = Math.sin(dir * wrist);
   // Bilinear sample of the mirrored hand (rows below the cuff only), colour weighted by alpha so the
   // transparent surround doesn't darken the outline.
@@ -103,10 +103,13 @@ for (const side of SIDES) {
   const out = Buffer.alloc(OW * H * 4);
   for (let y = 0; y < start; y++) data.copy(out, oat(PAD, y), at(0, y), at(0, y) + W * 4);
   for (let y = start; y < H; y++) {
+    const t = Math.min(1, (y - start) / 35);
+    const s = t * t * (3 - 2 * t);
+    const c = Math.cos(wrist * s), sn = Math.sin(dir * wrist * s);
     for (let ox = 0; ox < OW; ox++) {
       // Inverse-rotate about the wrist (axis, start) to find where this pixel comes from in the mirrored hand.
       const rx = ox - PAD - axis, ry = y - start;
-      const [r, g, b, a] = sample(axis + cos * rx + sin * ry, start - sin * rx + cos * ry);
+      const [r, g, b, a] = sample(axis + c * rx + sn * ry, start - sn * rx + c * ry);
       const i = oat(ox, y);
       out[i] = Math.round(r); out[i + 1] = Math.round(g); out[i + 2] = Math.round(b); out[i + 3] = Math.round(a);
     }
