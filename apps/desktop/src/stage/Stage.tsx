@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { inTauri } from "./runtime";
 import { Subscriptions } from "../util/subscriptions";
+import { watchContextLoss } from "./glRecovery";
 
 export function Stage() {
   const host = useRef<HTMLDivElement>(null);
@@ -48,7 +49,12 @@ export function Stage() {
         }),
       );
     }
+    // WebKit can drop the WebGL context under GPU memory pressure: reload her on a fresh canvas (glRecovery.ts).
+    const stopWatching = host.current
+      ? watchContextLoss(host.current, { reload: () => setPackRevision((version) => version + 1) })
+      : () => {};
     return () => {
+      stopWatching();
       subs.dispose();
       runtime.destroy();
     };
