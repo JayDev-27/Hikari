@@ -31,6 +31,10 @@ def main(argv: list[str] | None = None) -> None:
             raise
         raise SystemExit(str(exc)) from exc
     logging.getLogger("hikari.core").info("Hikari core on ws://127.0.0.1:%d/ws", cfg.port)
+    from . import parent_watch
+
+    if (pid := parent_watch.parent_pid()) is not None:
+        parent_watch.watch(pid)  # started by the app: exit if the app is killed (parent_watch.py)
     # 16 MiB frames: Voice Lab clips are ~2 MB of base64 (DECISIONS 2026-11-26 asks for ≥ 4 MB).
     uvicorn.run(app, host="127.0.0.1", port=cfg.port, ws_max_size=16 * 1024 * 1024, log_level="warning")
 

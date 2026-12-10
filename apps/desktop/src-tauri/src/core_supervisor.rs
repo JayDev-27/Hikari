@@ -206,6 +206,8 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, sup: &CoreSupervisor) -> Result<(), Str
         .current_dir(&launch.cwd)
         .envs(&env)
         .env("PATH", path)
+        // The core exits by itself if this process dies without stopping it (kill -9, crash): parent_watch.py.
+        .env("HIKARI_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
