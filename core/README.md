@@ -145,6 +145,20 @@ Every call ends with `tool.result`. The panic hotkey's `tool.confirm {callId: "*
 waiting. Her reply gets a note saying what is done and what is still waiting, so she never claims an app is open
 before it is (DECISIONS 2026-12-10).
 
+## Speaking first (M7)
+
+`hikari_core/proactive.py` lets her start the conversation now and then, as a turn of her own (like a timer ringing):
+
+- **Welcome back** when you return to the Mac after 20+ minutes without keyboard or mouse input (a locked screen
+  counts as away).
+- **Check-in** when you're at the Mac but haven't talked for 2.5+ hours: something she remembers, how work is going, or
+  a break.
+
+Presence is macOS's own idle time (`ioreg`'s `HIDIdleTime`), so she never talks to an empty room. She only speaks while
+the app's stage is connected and quiet, never twice within 20 minutes, no welcome between midnight and 7:00 and no
+check-in outside 9:00–22:00. These lines stay in the conversation but are never turned into memories. Turn it off with
+`--no-proactive` or `HIKARI_PROACTIVE=0`.
+
 ## Long-term memory
 
 The core remembers things about the user between conversations, per character, in

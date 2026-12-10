@@ -60,6 +60,8 @@ class Config:
     # Quiet time before new exchanges are turned into memories. The pass evicts the LLM's prompt cache and primes it
     # again (~10 s in all on an M2); at 20 s it often collided with a normal pause, making the next reply ~4 s slower.
     memory_idle_s: float = 45.0
+    # She speaks first now and then (proactive.py). Off by default here (tests); the CLI turns it on.
+    proactive: bool = False
     # TTS
     tts_voice_en: str = "af_heart"
     tts_voice_hi: str = "hf_alpha"
@@ -183,6 +185,13 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         default=env.get("HIKARI_MEMORY", "1") != "0",
         help="don't remember anything between conversations",
     )
+    p.add_argument(
+        "--no-proactive",
+        dest="proactive",
+        action="store_false",
+        default=env.get("HIKARI_PROACTIVE", "1") != "0",
+        help="never speak first (no welcome back, no check-ins)",
+    )
     p.add_argument("--log-level", default=env.get("HIKARI_LOG_LEVEL", "INFO"))
     p.add_argument(
         "--replay-turn",
@@ -208,6 +217,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         output_latency_ms=a.output_latency_ms,
         memory=a.memory,
         memory_db=a.memory_db,
+        proactive=a.proactive,
         log_level=a.log_level.upper(),
         replay_turn=a.replay_turn,
     )
