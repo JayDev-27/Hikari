@@ -17,8 +17,9 @@
 // Rerunnable: earlier twins / the parameter are replaced.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 const req = createRequire((await import("node:path")).resolve(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
-const sharp = (await import(req.resolve("sharp"))).default;
+const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
 // Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> (default: below the cuff's stripe).
 const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")));
