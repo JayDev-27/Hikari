@@ -37,6 +37,19 @@ background for 10–40 s after starting. Connections work during that time, but 
 Model weights are stored in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`) and in Ollama's store. They
 are never put in the repo. Their licences are listed in [`docs/LICENSES.md`](../docs/LICENSES.md).
 
+### In the bundled app (no repo, no uv)
+
+`pnpm build` runs `scripts/build_core_runtime.sh` first. It installs python-build-standalone CPython 3.12 (through uv)
+plus every locked dependency of `uv sync --extra speech` into `build/core-runtime/hikari-core/` (~1.6 GB, no venv, so
+the folder works from anywhere). Tauri copies it to `Hikari.app/Contents/Resources/hikari-core/`, and the app's core
+supervisor runs `bin/hikari-core`, a launcher that sets `PYTHONHOME`. Re-runs are skipped while `uv.lock`,
+`pyproject.toml` and `hikari_core/` are unchanged (`--force` rebuilds).
+
+No weights ship. On first start the core downloads Hima-ASR, Kokoro and the turn-taking models into the Hugging Face
+cache (~0.7 GB, about a minute), and `ollama pull`s the model when Ollama is the main LLM. When Ollama is missing or
+not running, the log, `GET /health` → `setup` (shown in the app's onboarding) and the error of a failed turn say how
+to fix it. `core/hikari_core/first_run.py` has the details.
+
 ### Without the models
 
 | Command | STT | LLM | TTS |

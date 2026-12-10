@@ -21,7 +21,7 @@ Rust via rustup (`source ~/.cargo/env`). Python via [uv](https://docs.astral.sh/
 | Typecheck / lint / test (frontend) | `pnpm -F desktop typecheck` · `pnpm -F desktop lint` · `pnpm -F desktop test` |
 | Rust lint | `cd apps/desktop/src-tauri && cargo clippy` |
 | Regenerate protocol types | `pnpm gen:protocol` (CI: `pnpm check:protocol`) |
-| Bundle `.app`/`.dmg` | `pnpm build` |
+| Bundle `.app`/`.dmg` (self-contained: the core's Python runtime goes in `Resources/hikari-core/`) | `pnpm build` (= `scripts/build_core_runtime.sh` → `build/core-runtime/`, then `tauri build`); `pnpm build:app-only` skips the core (the app then needs the repo + uv) |
 | A/V sync regression (audible, ~6 s) | `pnpm -F desktop avsync` (exit 0 = within ±40 ms; add `--mic` to measure with the microphone/loopback) |
 | Audit Live2D packs against Cubism standards (needs Cubism Core) | `pnpm -F desktop audit:models [-v] [id…]` (exit 1 on errors; also runs in `test`) |
 | Fix known rig defects, non-destructive (originals → `characters/<id>/source/original-model/`) | `pnpm -F desktop fix:models [--dry] [id…]`, then `node apps/desktop/scripts/sync-packs.mjs` |

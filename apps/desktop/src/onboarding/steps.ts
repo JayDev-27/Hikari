@@ -157,3 +157,48 @@ export function tagline(md: string): string {
   s = s.replace(/^[\p{L} '-]+?\s+(is|was)\s+/u, "");
   return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
+
+// ---------- first-run downloads ----------
+
+/** The core's `GET /health` → `setup` (core/hikari_core/first_run.py): what it is still fetching on a fresh Mac. */
+export interface CoreSetup {
+  speech?: "checking" | "downloading" | "ready" | "failed";
+  ollama?: { state?: string; model?: string; percent?: number; error?: string };
+}
+
+export interface SetupNote {
+  tone: "busy" | "warn";
+  text: string;
+  link?: { label: string; url: string };
+}
+
+export const OLLAMA_DOWNLOAD = "https://ollama.com/download";
+
+/** Lines for the brain step while the core downloads models, or when her local brain (Ollama) needs the user. */
+export function setupNotes(s: CoreSetup | null | undefined): SetupNote[] {
+  if (!s) return [];
+  const out: SetupNote[] = [];
+  if (s.speech === "downloading") out.push({ tone: "busy", text: "Downloading her ears and voice (first run, about 0.8 GB)…" });
+  if (s.speech === "failed") out.push({ tone: "warn", text: "Her speech models didn't load. Check your internet connection, then quit and reopen Hikari." });
+  const o = s.ollama ?? {};
+  const model = o.model ?? "her local model";
+  switch (o.state) {
+    case "not_installed":
+      out.push({
+        tone: "warn",
+        text: "Her local brain needs Ollama. Install it and she downloads the rest herself, or add a cloud provider key in Settings.",
+        link: { label: "Get Ollama", url: OLLAMA_DOWNLOAD },
+      });
+      break;
+    case "not_running":
+      out.push({ tone: "warn", text: "Ollama is installed but not running. Open the Ollama app, or add a cloud provider key in Settings." });
+      break;
+    case "pulling":
+      out.push({ tone: "busy", text: `Downloading her brain (${model}, a few GB)… ${o.percent ?? 0}%` });
+      break;
+    case "failed":
+      out.push({ tone: "warn", text: `Couldn't download ${model} with Ollama. In Terminal: ollama pull ${model}` });
+      break;
+  }
+  return out;
+}

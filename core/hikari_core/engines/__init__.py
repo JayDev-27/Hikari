@@ -96,6 +96,9 @@ def build(cfg) -> Engines:  # cfg: Config (import cycle-free)
     tts: TTS = SayTTS(cfg.say_voice_en, cfg.say_voice_hi)
     if cfg.engines == "auto":
         try:
+            from .espeak_path import ensure_short
+
+            ensure_short()  # before kokoro imports misaki, which reads espeak-ng's data path once
             from .tts_kokoro import KokoroTTS
 
             tts = KokoroTTS(cfg.tts_voice_en, cfg.tts_voice_hi, cfg.tts_speed, cfg.tts_device)

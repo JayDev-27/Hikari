@@ -18,10 +18,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from starlette.websockets import WebSocketState
 
+from . import first_run
 from .audio import STT_RATE, decode_pcm, resample
 from .config import Config
 from .engines import Engines, build
@@ -784,13 +785,20 @@ class Hub:
     async def warmup(self) -> None:
         """Load models in the background so the first turn is fast; connections work meanwhile."""
         t0 = time.monotonic()
+        # First run: the speech engines download their weights during warmup; the Ollama model is pulled alongside.
+        await first_run.note_speech(self.cfg)
+        llm_ready = asyncio.create_task(first_run.ensure_llm(self.cfg))
+        speech_ok = True
         for eng in (self.engines.stt, self.engines.tts):
             fn = getattr(eng, "warmup", None)
             if fn:
                 try:
                     await asyncio.to_thread(fn)
                 except Exception as e:  # noqa: BLE001
+                    speech_ok = False
                     log.warning("%s warmup failed: %s", eng.name, e)
+        first_run.speech_done(speech_ok)
+        await llm_ready
         llm_warm = getattr(self.engines.llm, "warmup", None)
         if llm_warm:
             await llm_warm()
@@ -802,6 +810,10 @@ class Hub:
         except Exception as e:  # noqa: BLE001 — loaded again on the first open-mic chunk
             log.warning("turn-taking models not loaded yet: %s", e)
         log.info("models ready in %.1f s", time.monotonic() - t0)
+
+
+# The desktop app's webview origins (Tauri on macOS, and `pnpm dev`'s Vite server).
+APP_ORIGINS = frozenset({"tauri://localhost", "http://tauri.localhost", "http://localhost:1420"})
 
 
 def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True) -> FastAPI:
@@ -828,8 +840,16 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
     app.state.hub = hub
 
     @app.get("/health")
-    async def health() -> dict:
-        return {"ok": True, "protocolVersion": PROTOCOL_VERSION, "engines": engines.describe()}
+    async def health(request: Request, response: Response) -> dict:
+        # The app's onboarding polls this from its webview (another origin): let only the app's origins read it.
+        if request.headers.get("origin") in APP_ORIGINS:
+            response.headers["Access-Control-Allow-Origin"] = request.headers["origin"]
+        return {
+            "ok": True,
+            "protocolVersion": PROTOCOL_VERSION,
+            "engines": engines.describe(),
+            "setup": first_run.STATUS,  # first-run downloads (first_run.py)
+        }
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:

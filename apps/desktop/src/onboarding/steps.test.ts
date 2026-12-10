@@ -8,6 +8,8 @@ import {
   permissionView,
   permissionsContinueLabel,
   restoreFlow,
+  setupNotes,
+  OLLAMA_DOWNLOAD,
   tagline,
   type FlowState,
   type PermissionStatus,
@@ -111,5 +113,25 @@ describe("character tagline", () => {
   });
   it("is empty without an Identity section", () => {
     expect(tagline("# Nobody")).toBe("");
+  });
+});
+
+describe("setupNotes (first-run downloads)", () => {
+  it("is quiet when everything is ready, or before the core reports", () => {
+    expect(setupNotes(null)).toEqual([]);
+    expect(setupNotes({ speech: "ready", ollama: { state: "ready", model: "qwen3.5:4b" } })).toEqual([]);
+    expect(setupNotes({ speech: "ready", ollama: { state: "unused" } })).toEqual([]);
+  });
+
+  it("links to Ollama when it isn't installed", () => {
+    const [n] = setupNotes({ speech: "ready", ollama: { state: "not_installed", model: "qwen3.5:4b" } });
+    expect(n.tone).toBe("warn");
+    expect(n.link?.url).toBe(OLLAMA_DOWNLOAD);
+  });
+
+  it("shows download progress", () => {
+    const notes = setupNotes({ speech: "downloading", ollama: { state: "pulling", model: "qwen3.5:4b", percent: 42 } });
+    expect(notes.map((n) => n.tone)).toEqual(["busy", "busy"]);
+    expect(notes[1].text).toContain("42%");
   });
 });

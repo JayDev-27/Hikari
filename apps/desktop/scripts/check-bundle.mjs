@@ -7,6 +7,7 @@
 //   - Live2D Cubism Core: only the redistributable live2dcubismcore.min.js ships
 //     (docs/LICENSES.md); no SDK zips, non-minified Core, typings or source maps;
 //   - expected resources are embedded (index.html, every built-in character pack);
+//   - the bundled Python core (Resources/hikari-core): launcher, own size budget, no model weights;
 //   - with --launch: starts the app, finds the stage window, captures it and checks it is
 //     transparent outside the character (alpha), floating, and click-through (the window
 //     server's hit test at a transparent point does not land on the stage).
@@ -31,6 +32,14 @@ const repoCharacters = fileURLToPath(new URL("../../../characters/", import.meta
 
 const SIZE_WARN_MB = 200;
 const SIZE_FAIL_MB = 400;
+// The bundled Python core (Resources/hikari-core, scripts/build_core_runtime.sh) has its own budget: CPython 3.12,
+// torch, MLX, onnxruntime, spaCy… (DECISIONS 2026-12-10). Model weights never ship; they download on first run.
+const CORE_DIR = "Contents/Resources/hikari-core/";
+const CORE_WARN_MB = 1800;
+const CORE_FAIL_MB = 2500;
+const WEIGHTS = /\.(safetensors|pth|pt|onnx|gguf|npz|ckpt|mlmodel)$/i;
+// Public CA bundles inside Python packages (certifi, pip) aren't keys.
+const PUBLIC_PEM = /(^|\/)(cacert|cacerts)\.pem$/i;
 const CUBISM_ALLOWED = new Set(["live2d/live2dcubismcore.min.js"]);
 const SECRET_FILE = /(^|\/)(\.env(\..*)?|.*\.(pem|p12|p8|key|keystore|mobileprovision)|id_(rsa|ed25519|ecdsa)(\.pub)?|credentials\.json|\.netrc|\.npmrc)$/i;
 const SECRET_TEXT = [
@@ -125,16 +134,36 @@ function checkApp(app) {
   const icon = plist.CFBundleIconFile && join(app, "Contents/Resources", plist.CFBundleIconFile.replace(/(\.icns)?$/, ".icns"));
   check(!!icon && existsSync(icon), "app icon (.icns) present");
 
-  // Size
+  // Size (the bundled core is budgeted on its own, below)
   const files = walk(app);
-  const total = files.reduce((n, f) => n + f.size, 0);
-  const totalMb = mb(total);
-  if (totalMb > SIZE_FAIL_MB) fail(`app size ${totalMb} MB > ${SIZE_FAIL_MB} MB budget`);
-  else if (totalMb > SIZE_WARN_MB) warn(`app size ${totalMb} MB (warn above ${SIZE_WARN_MB} MB)`);
-  else pass(`app size ${totalMb} MB (executable ${mb(statSync(exe).size)} MB, ${files.length} files)`);
+  const coreFiles = files.filter((f) => f.rel.startsWith(CORE_DIR));
+  const appFiles = files.filter((f) => !f.rel.startsWith(CORE_DIR));
+  const totalMb = mb(appFiles.reduce((n, f) => n + f.size, 0));
+  if (totalMb > SIZE_FAIL_MB) fail(`app size ${totalMb} MB > ${SIZE_FAIL_MB} MB budget (without the core)`);
+  else if (totalMb > SIZE_WARN_MB) warn(`app size ${totalMb} MB (warn above ${SIZE_WARN_MB} MB; without the core)`);
+  else pass(`app size ${totalMb} MB without the core (executable ${mb(statSync(exe).size)} MB, ${appFiles.length} files)`);
+
+  // Bundled core (M8 sidecar): core_supervisor.rs runs Resources/hikari-core/bin/hikari-core when it exists.
+  if (!coreFiles.length) {
+    warn("no bundled core (built with `pnpm build:app-only`?): the app can only start the core from a repo checkout with uv");
+  } else {
+    const coreMb = mb(coreFiles.reduce((n, f) => n + f.size, 0));
+    if (coreMb > CORE_FAIL_MB) fail(`bundled core ${coreMb} MB > ${CORE_FAIL_MB} MB budget`);
+    else if (coreMb > CORE_WARN_MB) warn(`bundled core ${coreMb} MB (warn above ${CORE_WARN_MB} MB)`);
+    else pass(`bundled core ${coreMb} MB (${coreFiles.length} files)`);
+    const launcher = join(app, CORE_DIR, "bin/hikari-core");
+    check(existsSync(launcher) && (statSync(launcher).mode & 0o111) !== 0, "bundled core launcher bin/hikari-core is executable");
+    check(existsSync(join(app, CORE_DIR, "python/bin/python3.12")), "bundled core has its Python (python/bin/python3.12)");
+    const weights = coreFiles.filter((f) => WEIGHTS.test(f.rel) && f.size > 1e6);
+    check(!weights.length, "no model weights in the bundled core (they download on first run)", weights.map((f) => f.rel).join(", "));
+    const info = join(app, CORE_DIR, "BUILD-INFO");
+    if (existsSync(info)) pass(`bundled core: ${readFileSync(info, "utf8").trim().split("\n").join(", ")}`);
+  }
+  const weightsElsewhere = appFiles.filter((f) => WEIGHTS.test(f.rel) && f.size > 1e6);
+  check(!weightsElsewhere.length, "no model weights in the bundle", weightsElsewhere.map((f) => f.rel).join(", "));
 
   // Files on disk: no key/secret files anywhere in the bundle.
-  const secretFiles = files.filter((f) => SECRET_FILE.test(f.rel));
+  const secretFiles = files.filter((f) => SECRET_FILE.test(f.rel) && !PUBLIC_PEM.test(f.rel));
   check(!secretFiles.length, "no .env / key / credential files in the bundle", secretFiles.map((f) => f.rel).join(", "));
   const looseCubism = files.filter((f) => /live2dcubismcore/i.test(f.rel));
   check(!looseCubism.length, "no loose Cubism Core files in the bundle (it is embedded with the frontend)", looseCubism.map((f) => f.rel).join(", "));
