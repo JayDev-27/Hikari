@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from .commands import COMMANDS
 from .relay import Relay
 
 log = logging.getLogger("hikari.bridge.telegram")
@@ -122,6 +123,12 @@ class TelegramChannel:
             await self.send_text(chat, "(I can only read text and voice notes here.)")
 
     async def run(self) -> None:
+        commands = [{"command": name, "description": description} for name, description in COMMANDS.items()]
+        try:
+            await self._call("setMyCommands", json={"commands": commands})
+        except Exception as e:  # noqa: BLE001 — registration is optional, including on invalid API responses
+            log.warning("Telegram command registration failed: %s", self._redact(e))
+
         log.info("Telegram: polling for messages")
         backoff = 1.0
         while True:

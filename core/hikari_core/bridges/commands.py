@@ -18,12 +18,19 @@ log = logging.getLogger("hikari.bridge")
 DEFAULT_CHARACTERS_DIR = Path(__file__).resolve().parents[3] / "characters"
 VOICE_ARGS = {"on": "always", "always": "always", "off": "off", "mirror": "mirror", "auto": "mirror"}
 
-HELP = """Commands:
-/status: is the Mac answering, which character, voice replies
-/persona: list characters · /persona <id>: switch (also switches the desktop app's character)
-/voice on | off | mirror: voice notes back always, never, or only when you send one
-/help: this list
-Anything else goes to Hikari."""
+COMMANDS = {
+    "status": "Check whether the Mac is answering, which character is active, and voice reply settings",
+    "persona": "List characters or switch the desktop character with /persona <id>",
+    "voice": "Set voice replies with /voice on, /voice off, or /voice mirror",
+    "help": "Show this command list",
+}
+HELP = "\n".join(
+    [
+        "Commands:",
+        *(f"/{name}: {description}" for name, description in COMMANDS.items()),
+        "Anything else goes to Hikari.",
+    ]
+)
 
 
 @dataclass(frozen=True)
