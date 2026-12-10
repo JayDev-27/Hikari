@@ -2,6 +2,20 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — The stage recovers when WebKit drops its WebGL context (A's folder, found in B's whole-app test)
+
+In the whole-app test the stage turned into an opaque white box: the caption bubble still showed, but there was no
+character and no transparency, until relaunch. The app log had the cause: an uncaught `null is not an object
+(evaluating 'this._lastColorMask[0]')` in the Live2D renderer, which happens when the WebGL context is lost (WebGL
+getters return null). WebKit drops WebGL contexts under GPU memory pressure, and with Ollama, Kokoro and Hima-ASR all
+on Metal sharing unified memory, that pressure is normal for Hikari. No renderer handled `webglcontextlost`.
+
+`src/stage/glRecovery.ts` now watches the stage host for a canvas losing its context. It calls `preventDefault()` so
+WebKit may restore the context, then reloads the character on a fresh canvas: when the context comes back, or after
+1.5 s if it doesn't. Losses within a minute of each other back off (2, 4, 8 … 60 s). This covers all three renderers,
+because it reloads through the same path as a character switch. Checked in a browser with `WEBGL_lose_context`: the old
+canvas goes, a working one replaces it, and she's back within 2 s.
+
 ## 2026-12-10 — She speaks first: welcome back and check-ins (B; M7 proactive scheduler)
 
 `core/hikari_core/proactive.py`, all in the core, no protocol change. Every 15 s the core reads macOS's idle time (time
