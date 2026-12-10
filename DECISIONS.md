@@ -2,6 +2,16 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — The core exits when the app that started it dies (A + B)
+
+The supervisor stops its core on a normal quit, but a killed app (force quit, `kill -9`, a crash) left the core
+running with its models in memory. Now the supervisor passes its own pid as `HIKARI_PARENT_PID` (one line in
+`core_supervisor.rs`, A's folder), and the core (`hikari_core/parent_watch.py`) checks every 2 s that the process
+still exists. Once it's gone, the core stops itself the normal way, and exits hard if that takes over 10 s. A core
+started by hand (`pnpm core`) gets no `HIKARI_PARENT_PID` and watches nothing. We poll the pid because the
+alternatives don't work here: watching the parent changes nothing under `uv run` (uv is the parent, and it stays
+alive), and a pipe on stdin would break `uv`.
+
 ## 2026-12-10 — Hikari.app carries its own core: python-build-standalone sidecar (B; M8)
 
 A fresh Mac needs no repo checkout and no `uv`. `scripts/build_core_runtime.sh` (run by `pnpm build`) builds
