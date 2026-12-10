@@ -2,6 +2,60 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — Hikari.app carries its own core: python-build-standalone sidecar (B; M8)
+
+A fresh Mac needs no repo checkout and no `uv`. `scripts/build_core_runtime.sh` (run by `pnpm build`) builds
+`build/core-runtime/hikari-core/`, and Tauri copies it to `Hikari.app/Contents/Resources/hikari-core/` through
+`bundle.resources` in `src-tauri/tauri.bundle.conf.json`. `core_supervisor.rs` already preferred that path.
+
+- **python-build-standalone, installed by uv** (`uv python install --install-dir`), CPython 3.12.16. uv already
+  manages these builds, so no second downloader or checksum list to keep.
+- **No venv: packages go in the interpreter's own site-packages.** A venv hard-codes its build path in
+  `pyvenv.cfg` and its scripts. A standalone CPython with its own site-packages works from any folder. Exact versions
+  come from `uv export --frozen --extra speech --no-dev`, and the core itself is installed as a normal wheel.
+- **Launcher `bin/hikari-core`** sets `PYTHONHOME`, `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE` and clears
+  `PYTHONPATH`/`VIRTUAL_ENV`, then `exec`s `python3.12 -s -m hikari_core`. `exec` keeps the pid the supervisor
+  SIGTERMs. Bytecode is compiled at build time with `--invalidation-mode unchecked-hash`. The bundler doesn't keep
+  file times, so timestamp `.pyc`s would always look stale. Python must never write `__pycache__` into a signed
+  `.app`, because that breaks its seal.
+- **Trimmed:** stdlib tests, tkinter/Tcl/Tk, idlelib, headers, static libpython, torch/MLX headers and CMake files,
+  onnxruntime's tools and datasets, `tests/` folders, and `bin/` scripts (their `#!` lines point at the build folder).
+- **`pnpm dev` is unchanged.** The resources live in a separate config passed only by `pnpm build`, so dev builds
+  don't need the 1.6 GB runtime and keep using `uv run` in the repo. `pnpm build:app-only` builds without it (the
+  old behaviour). Re-runs are skipped while the lockfile, `pyproject.toml`, `hikari_core/` and the script are
+  unchanged (~75 s from a warm uv cache when they're not).
+- **First run downloads, nothing ships** (`core/hikari_core/first_run.py`). The speech engines already fell back
+  to the Hub during warmup; now the log says so up front. When Ollama is the *main* provider and lacks the model,
+  the core runs `POST /api/pull` alongside the speech warmup. It doesn't pull when Ollama is only the fallback
+  behind a cloud provider: gigabytes for a fallback nobody asked for. Missing Ollama is told apart from Ollama not
+  running (by its install paths). The state is in `GET /health` → `setup`, readable from the app's origins only
+  (CORS), and the onboarding's "Her brain" step shows it with a "Get Ollama" link. A turn that fails because
+  Ollama is unreachable or still pulling says why, instead of `connection refused`. This is HTTP, not the WebSocket
+  protocol: the schema is unchanged.
+
+- **espeak-ng's 160-byte data path.** libespeak-ng (Kokoro's Hindi front end) resolves symlinks in its data path,
+  then ignores the path without a warning when it's 160 bytes or more. It falls back to the wheel's build path, and
+  the first Hindi sentence kills the core. Inside an `.app` the path is 122 bytes from /Applications and more from
+  anywhere deeper. Our test copy hit it at 163 bytes, and so did the build's temp folder, because /var resolves to
+  /private/var. `engines/espeak_path.py` copies the data (19 MB, once per espeak build) to
+  `~/Library/Caches/Hikari/` when the resolved path is over 140 bytes. A symlink was tried first: espeak resolves
+  it. The build script now checks Hindi G2P in the built runtime.
+
+Sizes (M2, this build): runtime **1.53 GB** on disk (28,595 files; torch 555 MB, MLX 241 MB, llvmlite 125 MB, transformers
+120 MB, onnxruntime 78 MB, scipy 67 MB); Hikari.app **1.57 GB** (41 MB without the core); `.dmg` **519 MB**. `check:bundle` budgets the
+core apart from the app: warns over 1.8 GB, fails over 2.5 GB, and fails on any model weights in the bundle.
+
+Tested with the runtime copied out of the repo and started with an empty environment (`env -i`, no uv on PATH).
+With an empty `HF_HOME` and an Ollama model not yet pulled, it downloaded 717 MB of speech models, pulled the model,
+was ready in 74 s, and `console --say "hi"` got a spoken reply. With Ollama unreachable, `/health` said
+`not_running` and the turn's error said to open Ollama or add a cloud key. The bundled copy inside the built `Hikari.app`, copied
+out of the repo to a 163-byte-deep folder and started the same way, was ready in 12.5 s. It answered "hi" and a
+Hindi sentence with speech, and wrote nothing into the bundle.
+
+Not yet: Developer ID signing + notarisation. Signing will need `--deep`/per-file signing of the runtime's 246
+Mach-O files, plus the hardened-runtime entitlements Python needs (`allow-unsigned-executable-memory` for
+torch/numba JIT). Trimming torch further (it's only Kokoro's runtime) would cut a third of the size.
+
 ## 2026-12-10 — Agent tools, core side: open apps and timers behind the app's tiers (B)
 
 The M7 demo ("Open VS Code and set a 25-min timer") now works end to end. The app already had the confirm dialog,

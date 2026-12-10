@@ -9,7 +9,8 @@ models/
 apps/desktop/public/characters/
 apps/desktop/public/live2d/
 
-# Python core (uv)
+# Python core (uv); build/ = the bundled core runtime (scripts/build_core_runtime.sh)
+/build/
 .venv/
 __pycache__/
 .pytest_cache/

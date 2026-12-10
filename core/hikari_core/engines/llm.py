@@ -58,6 +58,11 @@ class OllamaLLM:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=3.0)) as client:
                 async with client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
+                    if r.status_code == 404:
+                        from ..first_run import STATUS, ollama_hint
+
+                        state = STATUS["ollama"].get("state")
+                        raise LLMError(ollama_hint("pulling" if state == "pulling" else "missing", self.model))
                     if r.status_code != 200:
                         raise _http_error("ollama", r, await r.aread())
                     async for line in r.aiter_lines():
@@ -83,7 +88,10 @@ class OllamaLLM:
             # Ollama always ends with a `done` line; without one the connection was cut mid-reply.
             raise LLMError("ollama: the reply stream ended early")
         except httpx.ConnectError as e:
-            raise LLMError(f"can't reach Ollama at {self.base_url} — is it running? ({e})") from e
+            from ..first_run import ollama_hint, ollama_installed
+
+            state = "not_running" if ollama_installed() else "not_installed"
+            raise LLMError(f"{ollama_hint(state, self.model)} (can't reach {self.base_url})") from e
 
     async def warmup(self) -> None:
         """Load the model into memory so the first reply isn't slowed by a cold start."""

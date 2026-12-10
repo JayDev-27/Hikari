@@ -366,6 +366,20 @@
 .ob-status-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--st-text-3); }
 .ob-status.on .ob-status-dot { background: var(--st-green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--st-green) 20%, transparent); }
 .ob-status.off .ob-status-dot { background: var(--ob-orange); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ob-orange) 18%, transparent); }
+.ob-setup { max-width: 470px; line-height: 1.45; }
+.ob-setup.warn { color: var(--ob-amber); }
+.ob-setup .ob-pulse { flex: none; }
+.ob-setup-link {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--st-field);
+  color: var(--st-text);
+  font: inherit;
+  cursor: pointer;
+}
 .ob-list { display: grid; gap: 10px; margin-top: 18px; max-width: 470px; }
 .ob-list li { position: relative; padding-left: 18px; color: var(--st-text-2); }
 .ob-list li::before {
