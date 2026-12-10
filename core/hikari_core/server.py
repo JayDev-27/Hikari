@@ -32,6 +32,7 @@ from .pipeline import Turn, TurnResult, heard_text
 from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
 from .replay import Recording, ReplayTurn
+from .tools import Call, detect, installed_apps, label, open_app
 from .turns import TurnDetector, build_detector_factory
 
 log = logging.getLogger("hikari.core")
@@ -107,6 +108,10 @@ class Hub:
         self.turn_requester: Client | None = None
         self.mood = MoodEngine()
         self._rest_task: asyncio.Task | None = None
+        # Agent tools (tools.py): calls waiting for the user's yes in the app, running timers, background tool work.
+        self._confirms: dict[str, asyncio.Future[bool]] = {}
+        self._timers: dict[str, asyncio.Task] = {}
+        self._tool_tasks: set[asyncio.Task] = set()
         self.turn_char_id = self.character.id
         # The last turn that finished generating, with its assistant history entry. Its audio can still be playing
         # in the app, so a later barge_in trims that entry to what was heard. Cleared when the next turn starts.
@@ -234,6 +239,8 @@ class Hub:
                     await self.cancel_turn(p.playedUntilSeq, p.playedMsInSeq, why="barge_in")
                 else:
                     self._trim_finished_reply(p.playedUntilSeq, p.playedMsInSeq)
+            case "tool.confirm":
+                self.on_tool_confirm(p.callId, p.approved)
             case "memory.query" | "memory.upsert" | "memory.delete":
                 await self.on_memory(client, type_, p, msg_id)
             case "voice_lab.event":
@@ -478,15 +485,17 @@ class Hub:
 
     async def start_turn(
         self,
-        requester: Client,
+        requester: Client | None,
         reason: str,
         *,
         text: str | None = None,
         samples: np.ndarray | None = None,
         rate: int = 16000,
         eos_ago_s: float = 0.0,
+        own: bool = False,
     ) -> None:
-        """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it."""
+        """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it.
+        own=True: a turn she starts herself (a timer ringing): its text is an instruction, never a tool request."""
         async with self.turn_lock:
             await self.cancel_turn(None, None, why="new turn")
             # The app resets its playback queue on turn.start, even when the previous reply had finished generating
@@ -521,12 +530,119 @@ class Hub:
                     llm_ready=self._prime_task,
                     recall=self._recall(char.id),
                     mood=(self.mood, char.id),
+                    actions=None if own else (lambda text, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid)),
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
             self.turn_task.add_done_callback(lambda t, tr=turn, cid=char.id: self._finished(tr, cid, t))
+
+    # ---------- agent tools ----------
+
+    CONFIRM_WAIT_S = 75.0  # the app's dialog gives up (and denies) after 60 s; this only covers a lost answer
+    RING_WAIT_S = 60.0  # a timer that rings mid-reply waits for her to finish, up to this long
+
+    def _spawn(self, coro) -> asyncio.Task:
+        task = asyncio.create_task(coro)
+        self._tool_tasks.add(task)
+        task.add_done_callback(self._tool_tasks.discard)
+        return task
+
+    async def tool_calls(self, text: str, requester: Client | None, turn_id: str | None) -> list[str]:
+        """Tool calls in what the user said (tools.detect): ask the app, run what needs no asking, and return notes
+        so her reply describes what's happening."""
+        if self.recording is not None:
+            return []
+        apps = await asyncio.to_thread(installed_apps)
+        found = detect(text, apps, timers=len(self._timers))
+        for call in found.calls:
+            log.info("tool call %s: %s", call.call_id, call.summary)
+            await self.broadcast(
+                "tool.request",
+                {
+                    "callId": call.call_id,
+                    "tool": call.tool,
+                    "tier": call.tier,
+                    "summary": call.summary,
+                    "args": call.args,
+                    "needsConfirmation": call.tier != "read",
+                },
+                requester,
+                turn_id,
+            )
+            if call.tier == "read":
+                await self._run_tool(call, requester, turn_id)
+            else:
+                self._confirms[call.call_id] = asyncio.get_running_loop().create_future()
+                self._spawn(self._after_confirm(call, requester, turn_id))
+        return found.notes
+
+    def on_tool_confirm(self, call_id: str, approved: bool) -> None:
+        """The user answered a confirm dialog; "*" (the panic hotkey) refuses everything still waiting."""
+        targets = list(self._confirms.values()) if call_id == "*" else [self._confirms.get(call_id)]
+        for fut in targets:
+            if fut is not None and not fut.done():
+                fut.set_result(approved and call_id != "*")
+
+    async def _after_confirm(self, call: Call, requester: Client | None, turn_id: str | None) -> None:
+        try:
+            approved = await asyncio.wait_for(self._confirms[call.call_id], self.CONFIRM_WAIT_S)
+        except TimeoutError:
+            approved = False
+        finally:
+            self._confirms.pop(call.call_id, None)
+        if not approved:
+            log.info("tool call %s refused", call.call_id)
+            await self.broadcast(
+                "tool.result", {"callId": call.call_id, "ok": False, "error": "not allowed"}, requester, turn_id
+            )
+            return
+        await self._run_tool(call, requester, turn_id)
+
+    async def _run_tool(self, call: Call, requester: Client | None, turn_id: str | None) -> None:
+        try:
+            match call.tool:
+                case "open_app":
+                    await open_app(call.args["app"])
+                    result: dict = {"opened": call.args["app"]}
+                case "timer.set":
+                    self._timers[call.call_id] = self._spawn(self._ring(call, requester))
+                    result = {"timerId": call.call_id, "seconds": call.args["seconds"]}
+                case "timer.cancel":
+                    n = len(self._timers)
+                    for t in self._timers.values():
+                        t.cancel()
+                    self._timers.clear()
+                    result = {"cancelled": n}
+                case _:
+                    raise ValueError(f"unknown tool {call.tool}")
+        except Exception as e:  # noqa: BLE001 — reported to the app, never raised into the turn
+            log.warning("tool call %s failed: %s", call.call_id, e)
+            await self.broadcast(
+                "tool.result", {"callId": call.call_id, "ok": False, "error": str(e)[:300]}, requester, turn_id
+            )
+            return
+        await self.broadcast("tool.result", {"callId": call.call_id, "ok": True, "result": result}, requester, turn_id)
+
+    async def _ring(self, call: Call, requester: Client | None) -> None:
+        """A timer went off: she tells the user herself, in a turn of her own (after any reply in progress)."""
+        await asyncio.sleep(call.args["seconds"])
+        self._timers.pop(call.call_id, None)
+        waited = 0.0
+        while self.turn_task and not self.turn_task.done() and waited < self.RING_WAIT_S:
+            await asyncio.sleep(0.5)
+            waited += 0.5
+        about = f" to {call.args['label']}" if call.args.get("label") else ""
+        log.info("timer %s rang", call.call_id)
+        still_here = requester if requester in self.clients.values() else None
+        await self.start_turn(
+            still_here,
+            "text",
+            text=f"(Your {label(call.args['seconds'])} timer{about} just went off: the time they asked for is up. "
+            "Tell them now, in a sentence or two, in character.)",
+            own=True,
+        )
 
     def _system_prompt(self) -> str:
         c = self.character
@@ -701,7 +817,7 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         task = asyncio.create_task(hub.warmup()) if warmup else None
         watchdog = asyncio.create_task(hub.open_mic_watchdog())
         yield
-        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task):
+        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task, *hub._tool_tasks):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")

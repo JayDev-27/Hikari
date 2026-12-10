@@ -2,6 +2,33 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — Agent tools, core side: open apps and timers behind the app's tiers (B)
+
+The M7 demo ("Open VS Code and set a 25-min timer") now works end to end. The app already had the confirm dialog,
+Activity log and panic hotkey; the core had no tools. `core/hikari_core/tools.py`:
+
+- **Requests are recognised in the user's words, not left to the model.** English plus common Hinglish ("Chrome
+  kholo", "25 minute ka timer"). A 4B local model calls tools unreliably, and here a made-up call is worse than a
+  missed one. Phrasings that aren't requests ("don't open Safari", "did you open…", "I'm open to it") are skipped,
+  and an app has to be installed to match. A cloud model's native tool calling can come later, behind the same
+  tiers.
+- **`open_app` is tier act.** The app's dialog asks first, and `open -a` runs only on `tool.confirm {approved}`. A
+  refusal, the dialog's 60 s timeout or the panic hotkey (`callId: "*"`) ends it with `tool.result {ok: false}`.
+- **`timer.set` / `timer.cancel` are tier read** (they only change her own state): they run at once and are logged.
+  When a timer rings she says so in a turn of her own (`turn.start {reason: "text"}`), after any reply still being
+  spoken. That turn's text is never checked for tool requests: in the live test it re-armed the timer forever until
+  this was fixed.
+- **Her reply is told what is true**, with a note on that message only: "already done" for a timer; "waiting for
+  their OK, the dialog is only for Notes" for an app. Several calls get one numbered note, because the 4B model
+  mentioned one call and forgot the other.
+
+Live test (real app, real core, `qwen3.5:4b`): "open Notes and set a 20 second timer please" showed the app's
+"Hikari wants to act: Open Notes" dialog. Notes opened only after Allow, and the timer rang once, 20 s later, with
+a spoken line. Also fixed while testing: a dropped cue tag or emoji between two spaces left a double space in
+captions.
+
+Not yet: other tools (the Peekaboo / macos-mcp agent), proactive check-ins, and confirming by voice ("yes, open it").
+
 ## 2026-12-10 — The app starts the core itself (A + B)
 
 Until now Hikari.app only connected to a core someone had started with `pnpm core`, so double-clicking it gave an

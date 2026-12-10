@@ -117,6 +117,21 @@ baseline with a 20-minute half-life and is sleepier from 23:00 to 06:00.
 - When the model forgets the cue tags, her face still reacts: an emotion is inferred from the sentence (and from
   your message, so "Arre nahi!" to "I'm so tired" reads as sympathy).
 
+## Agent tools (M7)
+
+`hikari_core/tools.py` recognises requests in what the user says (English and Hinglish), not in what the model
+writes, and sends them to the app as `tool.request` with a safety tier:
+
+| Tool | Tier | What happens |
+|---|---|---|
+| `open_app` ("open VS Code", "Chrome kholo") | act | The app's confirm dialog asks; `open -a` runs only on `tool.confirm {approved: true}` |
+| `timer.set` ("set a 25-min timer", "remind me in 5 minutes to…") | read | Runs at once; when it rings she tells the user in a turn of her own |
+| `timer.cancel` ("cancel the timer") | read | Runs at once |
+
+Every call ends with `tool.result`. The panic hotkey's `tool.confirm {callId: "*"}` refuses everything still
+waiting. Her reply gets a note saying what is done and what is still waiting, so she never claims an app is open
+before it is (DECISIONS 2026-12-10).
+
 ## Long-term memory
 
 The core remembers things about the user between conversations, per character, in

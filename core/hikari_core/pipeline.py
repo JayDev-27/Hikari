@@ -54,6 +54,7 @@ def language_hint(language: str, user_text: str) -> str | None:
 # Private-use code points mark where a cue sits inside the text stream, so the cue stays attached to
 # the right sentence and character offset through sentence splitting.
 _MARK_BASE = 0xE000
+_SPACES = re.compile(r" {2,}")
 _MARK = re.compile("[-]")
 
 
@@ -105,6 +106,7 @@ class Turn:
         llm_ready: asyncio.Future | None = None,
         recall: Callable[[str], list[str]] | None = None,
         mood: tuple[MoodEngine, str] | None = None,
+        actions: Callable[[str], Awaitable[list[str]]] | None = None,
     ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
@@ -116,6 +118,8 @@ class Turn:
         self.recall = recall
         # (engine, character id): her mood colours the reply and is moved by what's said (mood.py)
         self.mood = mood
+        # actions(user_text) → notes about the tool calls it asked for (tools.py; the hub sends tool.request)
+        self.actions = actions
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -171,6 +175,11 @@ class Turn:
             engine.heard(char_id, user_text)
             if note := engine.note(char_id):
                 notes.append(note)
+        if self.actions is not None:
+            try:
+                notes.extend(await self.actions(user_text))
+            except Exception:  # noqa: BLE001 — a tool problem must never cost the reply
+                log.exception("[%s] tool detection failed", self.turn_id)
         remembered = await asyncio.to_thread(self.recall, user_text) if self.recall else []
         if remembered:
             notes.insert(0, memory_note(remembered))
@@ -189,6 +198,7 @@ class Turn:
             tags = TagParser()
             splitter = SentenceSplitter()
             first = True
+            spaced = [False]  # the text sent so far ends with a space
 
             async def handle(items: list[str | Cue]) -> None:
                 for item in items:
@@ -197,9 +207,13 @@ class Turn:
                         piece = chr(_MARK_BASE + len(cues) - 1)
                     else:
                         # Small models add emoji despite the prompt: TTS can't say them and captions show what's said.
-                        piece = item = strip_emoji(item)
+                        piece = item = _SPACES.sub(" ", strip_emoji(item))
+                        # A dropped tag or emoji between two spaces ("got it! [joy] Just") would leave a double space.
+                        if item.startswith(" ") and spaced[0]:
+                            piece = item = item.lstrip(" ")
                         if not item:
                             continue
+                        spaced[0] = item.endswith(" ")
                         await self.emit("llm.token", {"delta": item, "provider": self.engines.llm.name})
                     for s in splitter.feed(piece):
                         await sentences.put(s)
