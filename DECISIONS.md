@@ -2,6 +2,28 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — She speaks first: welcome back and check-ins (B; M7 proactive scheduler)
+
+`core/hikari_core/proactive.py`, all in the core, no protocol change. Every 15 s the core reads macOS's idle time (time
+since the last keyboard/mouse input, from `ioreg`; it keeps growing while the screen is locked) and may start a turn of
+her own (`start_turn(..., own=True)`, as the timer ring does, so it never triggers tools):
+
+- **Welcome back:** after 20+ minutes away, within 30 s of the first input again, if nobody talked meanwhile (the phone
+  bridge, say).
+- **Check-in:** no conversation for 2.5 hours while you're at the Mac (input within the last minute).
+
+Limits: a stage (role "ui") must be connected, with no reply generating or playing; at least 20 minutes between any two
+lines she starts; no welcome from midnight to 7:00, no check-in outside 9:00–22:00. Without idle time (not macOS) she
+never speaks first. The note she gets says how long it's been and the local time, and tells her never to write a name
+placeholder: in the first live test the 4B model wrote "Welcome back, [name]!", and the dropped tag left "Welcome
+back, !". Her own turns stay in the conversation history but are kept out of memory extraction, so a timer or a
+check-in note never becomes a "fact" about the user. On by default from the CLI and the app; `--no-proactive` /
+`HIKARI_PROACTIVE=0` turns it off. A Settings switch for it waits for the app side (the supervisor already passes env
+at spawn).
+
+We read presence from the core rather than the app's lock/display watcher (`presence.rs`) because that would need a
+new protocol message, and idle time also covers "at the desk but not touching it".
+
 ## 2026-12-10 — The core exits when the app that started it dies (A + B)
 
 The supervisor stops its core on a normal quit, but a killed app (force quit, `kill -9`, a crash) left the core

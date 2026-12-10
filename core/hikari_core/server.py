@@ -30,6 +30,7 @@ from .memory.extract import extract
 from .memory.store import MemoryStore
 from .mood import MoodEngine
 from .pipeline import Turn, TurnResult, heard_text
+from .proactive import POLL_S, Proactive, idle_seconds, instruction
 from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
 from .replay import Recording, ReplayTurn
@@ -113,6 +114,9 @@ class Hub:
         self._confirms: dict[str, asyncio.Future[bool]] = {}
         self._timers: dict[str, asyncio.Task] = {}
         self._tool_tasks: set[asyncio.Task] = set()
+        # She speaks first now and then (proactive.py): a welcome back, a check-in after a long quiet.
+        self.proactive = Proactive(time.monotonic())
+        self._proactive_task: asyncio.Task | None = None
         self.turn_char_id = self.character.id
         # The last turn that finished generating, with its assistant history entry. Its audio can still be playing
         # in the app, so a later barge_in trims that entry to what was heard. Cleared when the next turn starts.
@@ -494,10 +498,14 @@ class Hub:
         rate: int = 16000,
         eos_ago_s: float = 0.0,
         own: bool = False,
+        if_quiet: bool = False,
     ) -> None:
         """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it.
-        own=True: a turn she starts herself (a timer ringing): its text is an instruction, never a tool request."""
+        own=True: a turn she starts herself (a timer ringing): its text is an instruction, never a tool request.
+        if_quiet=True: give way if another turn started meanwhile (speaking first must never cut the user off)."""
         async with self.turn_lock:
+            if if_quiet and self.turn_task is not None and not self.turn_task.done():
+                return
             await self.cancel_turn(None, None, why="new turn")
             # The app resets its playback queue on turn.start, even when the previous reply had finished generating
             # (so there was nothing to cancel) and its audio was still queued: mirror that here.
@@ -509,6 +517,8 @@ class Hub:
             self.turn_capped = False
             self.turn_no += 1
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
+            if not own:
+                self.proactive.talked(time.monotonic())
             char = self.character
 
             async def emit(type_: str, payload: dict) -> None:
@@ -535,6 +545,7 @@ class Hub:
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
+            turn.own = own  # her own turns' instruction notes stay out of long-term memory (_remember)
             self.turn, self.turn_requester, self.turn_char_id = turn, requester, char.id
             self.turn_task = asyncio.create_task(coro)
             self.turn_task.add_done_callback(lambda t, tr=turn, cid=char.id: self._finished(tr, cid, t))
@@ -645,6 +656,32 @@ class Hub:
             own=True,
         )
 
+    # ---------- speaking first (proactive.py) ----------
+
+    def _can_speak_first(self) -> bool:
+        if self.recording is not None or not any(c.role == "ui" for c in self.clients.values()):
+            return False
+        busy = self.turn_task is not None and not self.turn_task.done()
+        return not busy and time.monotonic() >= self.sched_until + self.output_latency_s
+
+    @staticmethod
+    def _hour() -> int:
+        return time.localtime().tm_hour
+
+    async def proactive_loop(self) -> None:
+        while True:
+            await asyncio.sleep(POLL_S)
+            try:
+                quiet = await asyncio.to_thread(idle_seconds)
+                nudge = self.proactive.step(time.monotonic(), quiet, self._hour(), self._can_speak_first())
+                if nudge is not None:
+                    log.info("speaking first: %s (%d min)", nudge.kind, nudge.minutes)
+                    await self.start_turn(None, "text", text=instruction(nudge), own=True, if_quiet=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001 -- never let a check-in take the core down
+                log.warning("proactive check failed: %s", e)
+
     def _system_prompt(self) -> str:
         c = self.character
         return system_prompt(c.persona, c.display_name, c.default_language)
@@ -682,7 +719,7 @@ class Hub:
         r = turn.result
         if r.user is None:
             return
-        entry = self._remember(char_id, r.user, " ".join(s.text for s in r.spoken))
+        entry = self._remember(char_id, r.user, " ".join(s.text for s in r.spoken), own=getattr(turn, "own", False))
         self.last_reply = (char_id, turn, entry)
         if char_id == self.character.id:
             self.prime_llm()
@@ -715,14 +752,15 @@ class Hub:
 
         self._rest_task = asyncio.create_task(rest())
 
-    def _remember(self, char_id: str, user: str, assistant: str) -> dict | None:
-        """Append a user/assistant exchange; returns the assistant entry (None if she said nothing)."""
+    def _remember(self, char_id: str, user: str, assistant: str, own: bool = False) -> dict | None:
+        """Append a user/assistant exchange; returns the assistant entry (None if she said nothing).
+        own=True: a turn she started (a timer, a check-in): kept in the conversation, not extracted into memories."""
         h = self.history.setdefault(char_id, [])
         h.append({"role": "user", "content": user})
         entry = {"role": "assistant", "content": assistant} if assistant else None
         if entry:
             h.append(entry)
-        if self.memory is not None:
+        if self.memory is not None and not own:
             # The same dicts as in the history: a later barge-in trim of her reply is what gets remembered.
             name = self.character.display_name if char_id == self.character.id else None
             old_name, pending = self.memory_pending.get(char_id, (name or "Hikari", []))
@@ -772,7 +810,10 @@ class Hub:
             await task
         if remember and turn.result.user is not None:
             self._remember(
-                self.turn_char_id, turn.result.user, heard_text(turn.result.spoken, played_until_seq, played_ms)
+                self.turn_char_id,
+                turn.result.user,
+                heard_text(turn.result.spoken, played_until_seq, played_ms),
+                own=getattr(turn, "own", False),
             )
             if self.turn_char_id == self.character.id:
                 self.prime_llm()
@@ -828,8 +869,13 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         log.info("engines: %s", engines.describe())
         task = asyncio.create_task(hub.warmup()) if warmup else None
         watchdog = asyncio.create_task(hub.open_mic_watchdog())
+        if cfg.proactive and recording is None:
+            hub._proactive_task = asyncio.create_task(hub.proactive_loop())
         yield
-        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task, *hub._tool_tasks):
+        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task, hub._proactive_task):
+            if t:
+                t.cancel()
+        for t in list(hub._tool_tasks):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")
