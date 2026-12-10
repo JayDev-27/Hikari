@@ -23,8 +23,8 @@ importers:
         specifier: 3.6.0
         version: 3.6.0(three@0.187.0)
       '@tauri-apps/api':
-        specifier: ^2
-        version: 2.12.5
+        specifier: ^2.13.0
+        version: 2.13.0
       '@tauri-apps/plugin-autostart':
         specifier: ^2.7.0
         version: 2.7.0
@@ -448,9 +448,6 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
-
-  '@tauri-apps/api@2.12.5':
-    resolution: {integrity: sha512-G9QIMt5fzED+aS4QhVK3w1HWLKpLIwH/MnpCr9z1ugGEHnS2ORmqrLkc0uALOjRK4qXJy+4Yiw8LDl/KicC1Hg==}
 
   '@tauri-apps/api@2.13.0':
     resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
@@ -1695,8 +1692,6 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.1': {}
 
-  '@tauri-apps/api@2.12.5': {}
-
   '@tauri-apps/api@2.13.0': {}
 
   '@tauri-apps/cli-darwin-arm64@2.12.6':
@@ -1748,7 +1743,7 @@ snapshots:
 
   '@tauri-apps/plugin-autostart@2.7.0':
     dependencies:
-      '@tauri-apps/api': 2.12.5
+      '@tauri-apps/api': 2.13.0
 
   '@tauri-apps/plugin-dialog@2.9.0':
     dependencies:
@@ -1756,15 +1751,15 @@ snapshots:
 
   '@tauri-apps/plugin-global-shortcut@2.4.1':
     dependencies:
-      '@tauri-apps/api': 2.12.5
+      '@tauri-apps/api': 2.13.0
 
   '@tauri-apps/plugin-log@2.10.2':
     dependencies:
-      '@tauri-apps/api': 2.12.5
+      '@tauri-apps/api': 2.13.0
 
   '@tauri-apps/plugin-shell@2.6.0':
     dependencies:
-      '@tauri-apps/api': 2.12.5
+      '@tauri-apps/api': 2.13.0
 
   '@tweenjs/tween.js@23.1.3': {}
 

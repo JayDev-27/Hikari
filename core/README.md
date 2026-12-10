@@ -103,6 +103,19 @@ Each flag can also be set with an environment variable.
 | `--tts-device` | `HIKARI_TTS_DEVICE` | `cpu` (`mps` is faster on its own, but competes with Ollama for the GPU) |
 | `--log-level` | `HIKARI_LOG_LEVEL` | `INFO` |
 
+## Mood
+
+She has a mood (`mood.py`): valence × arousal per character, moved by the emotions she shows and, a little, by
+what you say (English, Hindi and Hinglish words, negation-aware, sad news counting double). It fades back to her
+baseline with a 20-minute half-life and is sleepier from 23:00 to 06:00.
+- When it has clearly moved from her baseline, a one-line mood note goes with your message (never into the cached
+  prompt).
+- `avatar.emotion` carries the mood's `valence`/`arousal`. After a reply has played, the app gets a soft resting
+  expression that matches the mood, refreshed while she's idle, so her face between replies follows the
+  conversation. There's no happy resting face right after sad news.
+- When the model forgets the cue tags, her face still reacts: an emotion is inferred from the sentence (and from
+  your message, so "Arre nahi!" to "I'm so tired" reads as sympathy).
+
 ## Long-term memory
 
 The core remembers things about the user between conversations, per character, in
@@ -112,7 +125,7 @@ The core remembers things about the user between conversations, per character, i
   the language hint), never to the system prompt or the history, so the LLM's cached prompt prefix is unchanged.
   Search is SQLite FTS5 words (Devanagari-safe) plus trigrams (romanised Hinglish spelled different ways), fused with
   reciprocal-rank fusion and weighted by importance and recency.
-- **Writing:** after 20 s without a turn, one LLM pass reads the new exchanges and the related memories and adds or
+- **Writing:** after 45 s without a turn, one LLM pass reads the new exchanges and the related memories and adds or
   updates facts about the user (and things she said about herself), mem0-style. Replaced facts are kept but hidden.
   Waiting matters: Ollama keeps one prompt cache, so extracting right after a reply would evict the next turn's
   primed prefix. A turn that starts meanwhile cancels the pass; the exchanges wait for the next pause. The core

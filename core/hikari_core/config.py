@@ -48,7 +48,9 @@ class Config:
     memory: bool = True
     memory_db: str = ":memory:"
     memory_recall: int = 6  # memories added to each user message
-    memory_idle_s: float = 20.0  # quiet time before new exchanges are turned into memories
+    # Quiet time before new exchanges are turned into memories. The pass evicts the LLM's prompt cache and primes it
+    # again (~10 s in all on an M2); at 20 s it often collided with a normal pause, making the next reply ~4 s slower.
+    memory_idle_s: float = 45.0
     # TTS
     tts_voice_en: str = "af_heart"
     tts_voice_hi: str = "hf_alpha"

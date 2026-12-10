@@ -2,6 +2,40 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — Mood engine, and fixes from the first whole-app test (B)
+
+The real Tauri app (`Hikari.app`, debug bundle) was run against the real core (Hima-ASR, `qwen3.5:4b`, Kokoro) on an
+M2 and talked to through the protocol console, with screenshots of the stage. What it found:
+
+- **She called the user "Hikari".** With Hiyori selected, "Hi Hikari! I'm …" made the 4B model take the app's name
+  as the user's, and memory extraction then stored "The user's name is Hikari". The system prompt now says both
+  names are hers and never the user's, and that she doesn't know the user's name until told. The extraction prompt
+  says the same, and the core drops any fact that gives the user one of her names. Rerun: "Oh, Riya!", and memory
+  stored "The user's name is Riya."
+- **Replies without cue tags left her face blank,** and emoji reached captions and TTS. Emoji are stripped from the
+  stream. When a reply carries no emotion, one is inferred from her sentence (or sympathy, when the user's message
+  is unhappy and her sentence is neutral), at moderate intensity.
+- **A reply right after a memory pass was ~4 s slower:** the pass evicts Ollama's single prompt cache and primes it
+  again, and at 20 s of quiet that often collided with a normal pause. `memory_idle_s` is now 45 s.
+- **`pnpm build` failed on main:** the Rust `tauri` crate is 2.13 but `@tauri-apps/api` was locked at 2.12.5, and
+  `tauri build` refuses mismatched versions. `@tauri-apps/api` is now `^2.13.0` (lockfile only; A please check).
+- **Mood (M3).** `mood.py` keeps valence × arousal per character, roughly Russell's circumplex:
+  - Each emotion she shows pulls it towards that emotion (18% × intensity).
+  - The user's words pull it a little; sad news pulls twice as hard. The word list covers English, romanised Hindi
+    and Devanagari, handles simple negation ("khush nahi") and weighs unhappy words double.
+  - It fades to her baseline (half-life 20 min), which is sleepier at night.
+  - It reaches her as a mood note with the user's message, only when it has moved ≥ 0.25 from her baseline.
+    Measuring from neutral instead noted "cheerful, quiet" on every message at 3 am.
+  - It reaches the app as `valence`/`arousal` on `avatar.emotion`, plus a resting expression after each reply.
+    The app holds an emotion 5 s, so the core refreshes the resting expression every 4.5 s while idle.
+  - Resting faces come only from mood-like emotions (joy, fun, sorrow, angry, sleepy): a happy mood nearest to
+    "teasing" rested as a frozen smirk. Nothing happy rests right after sad news.
+  - No protocol change.
+- **Seen in the app:** caption bubble, mouth moving with the words, blush and head tilt during a reply, a closed-eye
+  smile resting face after happy news. Warm replies: first audio 1.3–1.7 s (Hinglish 1.5 s).
+- **Not fixed: the 4B model's Hinglish is weak** ("Tere dimaag mein koi toh hai hi nahi aaj…"): muddled and too
+  familiar. A bigger local model or a cloud provider (router failover) is the fix, not prompting.
+
 ## 2026-12-10 — LLM router with failover (B)
 
 - **A chain, not a single provider:** `--llm-fallback` lists providers to fail over to, in order (presets, keys from

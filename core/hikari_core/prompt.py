@@ -80,12 +80,21 @@ LANGUAGE_RULES = {
 }
 
 
+APP_NAME = "Hikari"
+
+
 def system_prompt(persona: str, display_name: str = "Hikari", default_language: str | None = None) -> str:
     emotions = ", ".join(sorted(EMOTIONS - {"neutral"}))
     gestures = ", ".join(sorted(GESTURES))
     lang = LANGUAGE_RULES.get(default_language or "", "")
     persona = persona.strip() or DEFAULT_PERSONA.replace("Hikari", display_name)
-    return f"""You are {display_name}, speaking out loud to the user through a voice and an animated avatar.
+    if display_name == APP_NAME:
+        aka, names = "", f'"{display_name}" is your name'
+    else:
+        aka = f" People may also call you {APP_NAME}, the name of the app you live in."
+        names = f'"{display_name}" and "{APP_NAME}" are your names'
+    return f"""You are {display_name}, speaking out loud to the user through a voice and an animated avatar.{aka}
+{names}, never the user's. You don't know the user's name until they tell you theirs.
 
 How to reply:
 - This is a spoken conversation. Keep replies short: one to three sentences, unless the user asks for more.

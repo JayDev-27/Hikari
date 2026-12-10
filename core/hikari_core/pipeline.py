@@ -19,9 +19,10 @@ import numpy as np
 from .audio import encode_pcm16, trim_silence
 from .engines import Engines
 from .engines.llm import LLMError
+from .mood import MoodEngine, infer_emotion
 from .prompt import fit_history
 from .text.language import guess_language, has_devanagari
-from .text.normalize import normalize_for_tts
+from .text.normalize import normalize_for_tts, strip_emoji
 from .text.sentences import SentenceSplitter
 from .text.tags import Cue, TagParser
 
@@ -103,6 +104,7 @@ class Turn:
         context_budget: int | None = None,
         llm_ready: asyncio.Future | None = None,
         recall: Callable[[str], list[str]] | None = None,
+        mood: tuple[MoodEngine, str] | None = None,
     ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
@@ -112,6 +114,8 @@ class Turn:
         self.llm_ready = llm_ready  # the prompt-priming task to wait for before the LLM request (STT runs meanwhile)
         # recall(user_text) → long-term memories that may matter for this message (memory/store.py search)
         self.recall = recall
+        # (engine, character id): her mood colours the reply and is moved by what's said (mood.py)
+        self.mood = mood
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -162,6 +166,11 @@ class Turn:
         notes = [f"({hint})"] if hint else []
         # Remembered things go with this message only, like the hint: never into the cached system prompt or the
         # history, so the prompt prefix the LLM has cached stays the same (prompt.cache_window).
+        if self.mood is not None:
+            engine, char_id = self.mood
+            engine.heard(char_id, user_text)
+            if note := engine.note(char_id):
+                notes.append(note)
         remembered = await asyncio.to_thread(self.recall, user_text) if self.recall else []
         if remembered:
             notes.insert(0, memory_note(remembered))
@@ -187,7 +196,10 @@ class Turn:
                         cues.append(item)
                         piece = chr(_MARK_BASE + len(cues) - 1)
                     else:
-                        piece = item
+                        # Small models add emoji despite the prompt: TTS can't say them and captions show what's said.
+                        piece = item = strip_emoji(item)
+                        if not item:
+                            continue
                         await self.emit("llm.token", {"delta": item, "provider": self.engines.llm.name})
                     for s in splitter.feed(piece):
                         await sentences.put(s)
@@ -212,11 +224,18 @@ class Turn:
         async def consume() -> None:
             seq = 0
             carried: list[Cue] = []
+            felt = False  # an emotion was shown in this reply (the model's own cue, or one inferred)
             while (raw := await sentences.get()) is not None:
                 text, placed = self._place_cues(raw, cues)
                 if not text:
                     carried += [c for c, _ in placed]
                     continue
+                if any(c.kind == "emotion" for c, _ in placed + [(c, 0) for c in carried]):
+                    felt = True
+                elif not felt and (guess := infer_emotion(text, user_text)) is not None:
+                    # The model forgot the cue tags: her face still reacts to what she's saying, gently.
+                    felt = True
+                    placed = [(Cue("emotion", guess[0], guess[1]), 0.0), *placed]
                 # She is captioned with what she wrote and spoken with what TTS reads correctly ("₹500" → "500 rupees").
                 speech = await asyncio.to_thread(self.engines.tts.synthesize, normalize_for_tts(text), user_lang)
                 if len(speech.samples) == 0:
@@ -291,7 +310,12 @@ class Turn:
     async def _emit_cue(self, cue: Cue, seq: int, at_ms: float) -> None:
         if cue.kind == "emotion":
             intensity = 0.7 if cue.intensity is None else cue.intensity  # an explicit [joy:0] stays 0
-            await self.emit("avatar.emotion", {"name": cue.name, "intensity": intensity, "seq": seq})
+            payload = {"name": cue.name, "intensity": intensity, "seq": seq}
+            if self.mood is not None:
+                engine, char_id = self.mood
+                engine.felt(char_id, cue.name, intensity)
+                payload = engine.colour(char_id, payload)
+            await self.emit("avatar.emotion", payload)
         else:
             payload = {"tag": cue.name, "atMs": at_ms, "seq": seq}
             if cue.intensity is not None:
