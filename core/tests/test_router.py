@@ -249,3 +249,29 @@ def test_hub_reports_statuses_on_hello_and_on_failover(assert_valid):
     assert {t["provider"] for t in tokens} == {"ollama"} and "".join(t["delta"] for t in tokens) == "Still here."
     assert frames[-1]["payload"]["reason"] == "complete"
     assert_valid(hello_statuses + frames)
+
+
+def test_ollama_falls_back_to_an_installed_model():
+    """A local model picked in Settings but never pulled would fail every reply: the core uses an installed one."""
+    from hikari_core.engines.llm import OllamaLLM
+
+    def tags(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"models": [{"name": "nomic-embed-text:latest"}, {"name": "qwen3.5:4b"}]})
+
+    async def check(model: str) -> str:
+        llm = OllamaLLM("http://ollama.test", model, 0.7, 200, 4096)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(tags)) as client:
+            await llm._use_installed(client)
+        return llm.model
+
+    assert asyncio.run(check("qwen3.5:9b-q4_K_M")) == "qwen3.5:4b"
+    assert asyncio.run(check("qwen3.5:4b")) == "qwen3.5:4b"
+    assert asyncio.run(check("nomic-embed-text")) == "nomic-embed-text"  # ":latest" counts as installed
+
+
+def test_settings_providers_all_have_presets():
+    """Every cloud provider the app's Settings offers maps to a core preset (the supervisor passes its id)."""
+    from hikari_core.config import PROVIDERS
+
+    for name in ("groq", "cerebras", "openrouter", "openai", "gemini", "anthropic", "deepseek", "mistral"):
+        assert PROVIDERS[name]["api"] == "openai" and PROVIDERS[name]["base_url"].startswith("https://")

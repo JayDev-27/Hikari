@@ -13,7 +13,7 @@ const FILE: &str = "settings.json";
 const MAX_BYTES: usize = 64 * 1024;
 pub const CHANGED: &str = "settings://changed";
 
-fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|d| d.join(FILE))

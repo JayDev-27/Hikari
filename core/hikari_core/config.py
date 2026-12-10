@@ -21,6 +21,15 @@ PROVIDERS: dict[str, dict[str, str]] = {
         "api": "openai",
     },
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "api": "openai"},
+    # The rest of the app's Settings catalogue, through each provider's OpenAI-compatible endpoint.
+    "gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-3.5-flash-lite",
+        "api": "openai",
+    },
+    "anthropic": {"base_url": "https://api.anthropic.com/v1", "model": "claude-haiku-5-5", "api": "openai"},
+    "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash", "api": "openai"},
+    "mistral": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-small-4-0-26-03", "api": "openai"},
 }
 
 
