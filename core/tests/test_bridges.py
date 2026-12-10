@@ -19,7 +19,7 @@ import pytest
 import uvicorn
 
 from hikari_core.bridges.__main__ import build, load_env_file, parse_args
-from hikari_core.bridges.commands import load_packs, parse_command
+from hikari_core.bridges.commands import HELP, load_packs, parse_command
 from hikari_core.bridges.core_client import CoreClient
 from hikari_core.bridges.relay import Relay, Seen, parse_allowlist, split_message
 from hikari_core.bridges.telegram import TelegramChannel, TelegramConfig
@@ -376,6 +376,48 @@ def tg_message(chat: str, **kw) -> dict:
         "from": {"id": int(chat), "username": "u"},
         **kw,
     }
+
+
+@pytest.mark.parametrize("registration_fails", [False, True])
+async def test_telegram_registers_commands_once_before_polling(registration_fails, caplog):
+    polls = 0
+
+    def respond(request: httpx.Request):
+        nonlocal polls
+        if request.url.path.endswith("/setMyCommands"):
+            if registration_fails:
+                return httpx.Response(400, json={"ok": False, "description": f"Rejected {request.url}"})
+            return None
+        assert request.url.path.endswith("/getUpdates")
+        polls += 1
+        if polls == 2:
+            raise asyncio.CancelledError
+        return httpx.Response(200, json={"ok": True, "result": []})
+
+    api = FakeAPI(respond)
+    channel = telegram(api, "ws://127.0.0.1:1/ws")
+    async with channel.http:
+        with pytest.raises(asyncio.CancelledError):
+            await channel.run()
+
+    assert [request.url.path.rsplit("/", 1)[-1] for request in api.requests] == [
+        "setMyCommands",
+        "getUpdates",
+        "getUpdates",
+    ]
+    [payload] = api.json_bodies("/setMyCommands")
+    assert payload == {
+        "commands": [
+            {"command": name, "description": HELP.split(f"/{name}: ", 1)[1].splitlines()[0]}
+            for name in ("status", "persona", "voice", "help")
+        ]
+    }
+    if registration_fails:
+        assert "Telegram command registration failed" in caplog.text
+        assert "<token>" in caplog.text
+        assert TG_TOKEN not in caplog.text
+    else:
+        assert "Telegram command registration failed" not in caplog.text
 
 
 async def test_telegram_text_round_trip(core):
