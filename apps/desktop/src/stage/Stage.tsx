@@ -11,6 +11,8 @@ import { inTauri } from "./runtime";
 import { Subscriptions } from "../util/subscriptions";
 import { watchContextLoss } from "./glRecovery";
 
+const RECOVERY_RELOAD_MS = 8000;
+
 export function Stage() {
   const host = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
@@ -22,6 +24,8 @@ export function Stage() {
   const [switching, setSwitching] = useState(false);
   // True when the current load came from a chat "switch to …" (not app start).
   const fromSwitch = useRef(false);
+  // Pending fallback after a WebGL loss: if she isn't back on screen in time, reload the whole stage page.
+  const recovery = useRef<number | null>(null);
   const caption = useStage((s) => s.caption);
 
   // Runtime: one per stage window.
@@ -51,10 +55,23 @@ export function Stage() {
     }
     // WebKit can drop the WebGL context under GPU memory pressure: reload her on a fresh canvas (glRecovery.ts).
     const stopWatching = host.current
-      ? watchContextLoss(host.current, { reload: () => setPackRevision((version) => version + 1) })
+      ? watchContextLoss(host.current, {
+          reload: () => {
+            // In-place first (same path as a character switch). WebKit sometimes never finishes that load after a
+            // GPU reset, leaving the stage empty: then a fresh page (new JS heap and contexts) brings her back.
+            if (recovery.current === null) {
+              recovery.current = window.setTimeout(() => {
+                console.warn(`[stage] she isn't back ${RECOVERY_RELOAD_MS / 1000} s after the WebGL loss: reloading the stage page`);
+                window.location.reload();
+              }, RECOVERY_RELOAD_MS);
+            }
+            setPackRevision((version) => version + 1);
+          },
+        })
       : () => {};
     return () => {
       stopWatching();
+      if (recovery.current !== null) window.clearTimeout(recovery.current);
       subs.dispose();
       runtime.destroy();
     };
@@ -79,6 +96,11 @@ export function Stage() {
         const avatar = await loadAvatar(host.current!, pack);
         if (cancelled) return avatar.destroy();
         runtime.attach(avatar);
+        if (recovery.current !== null) {
+          window.clearTimeout(recovery.current);
+          recovery.current = null;
+          console.warn("[stage] she's back after the WebGL loss");
+        }
         // Dev-only: VITE_AUTOPLAY_MOCK=1 pnpm dev → play the mock turn on load (visual lip-sync check).
         if (import.meta.env.DEV && import.meta.env.VITE_AUTOPLAY_MOCK) setTimeout(() => runtime.playMock(), 1500);
         // Dev-only: VITE_AVSYNC=1 pnpm dev → measure lip/audio sync, logs an AVSYNC line.

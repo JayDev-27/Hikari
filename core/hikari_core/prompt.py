@@ -94,7 +94,8 @@ def system_prompt(persona: str, display_name: str = "Hikari", default_language: 
         aka = f" People may also call you {APP_NAME}, the name of the app you live in."
         names = f'"{display_name}" and "{APP_NAME}" are your names'
     return f"""You are {display_name}, speaking out loud to the user through a voice and an animated avatar.{aka}
-{names}, never the user's. You don't know the user's name until they tell you theirs.
+{names}, never the user's. You don't know the user's name until they tell you theirs: until then don't
+address them by name at all (no placeholder such as [name] or [user]).
 
 How to reply:
 - This is a spoken conversation. Keep replies short: one to three sentences, unless the user asks for more.
