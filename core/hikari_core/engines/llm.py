@@ -89,11 +89,26 @@ class OllamaLLM:
         """Load the model into memory so the first reply isn't slowed by a cold start."""
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
+                await self._use_installed(client)
                 await client.post(
                     f"{self.base_url}/api/generate", json={"model": self.model, "prompt": "", "keep_alive": "30m"}
                 )
         except httpx.HTTPError as e:
             log.warning("ollama warmup failed: %s", e)
+
+    async def _use_installed(self, client: httpx.AsyncClient) -> None:
+        """A model picked in Settings that isn't pulled yet would fail every reply: use an installed one instead."""
+        r = await client.get(f"{self.base_url}/api/tags")
+        names = [m.get("name", "") for m in r.json().get("models", [])] if r.status_code == 200 else []
+        if not names or self.model in names or f"{self.model}:latest" in names:
+            return
+        from ..config import PROVIDERS
+
+        default = PROVIDERS["ollama"]["model"]
+        pick = default if default in names else next((n for n in names if "embed" not in n), None)
+        if pick:
+            log.warning("ollama model %s isn't installed (ollama pull %s); using %s", self.model, self.model, pick)
+            self.model = pick
 
     async def prime(self, system: str, history: list[dict[str, str]] | None = None) -> None:
         """Process the system prompt and history once (1 output token) so Ollama's prompt cache holds them before
@@ -113,6 +128,7 @@ class OllamaLLM:
         }
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
+                await self._use_installed(client)
                 await client.post(f"{self.base_url}/api/chat", json=body)
         except httpx.HTTPError as e:
             log.debug("ollama prime failed: %s", e)

@@ -86,9 +86,10 @@ local, so a local conversation never goes to the cloud unless you list a cloud p
   20 s, doubling up to 5 min. With every provider resting, they are tried anyway.
 - The Settings window's provider badges follow it (`provider.status`: active, failover, benched with the reason, ok).
 
-API keys are read from `HIKARI_KEY_<PROVIDER>`. The app's sidecar supervisor will pass Keychain keys this way
-(DECISIONS 2026-11-26). Until then, a dev shell can read a saved key with
-`security find-generic-password -s com.hikari.companion -a groq -w`.
+API keys are read from `HIKARI_KEY_<PROVIDER>`. The app starts the core itself (`core_supervisor.rs`, DECISIONS
+2026-12-10) and passes the Keychain keys this way, with the Conversation provider/model from Settings as
+`HIKARI_LLM_PROVIDER` / `HIKARI_LLM_MODEL`; a core already running on port 8765 (`pnpm core`) is used instead. A dev
+shell can read a saved key with `security find-generic-password -s com.hikari.companion -a groq -w`.
 
 ### Other options
 

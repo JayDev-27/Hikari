@@ -1,5 +1,6 @@
 mod audit;
 mod confirm;
+mod core_supervisor;
 mod dock;
 mod hotkeys;
 mod onboarding;
@@ -88,6 +89,8 @@ pub fn run() {
             // First run: the welcome window (until the user finishes it once).
             onboarding::setup(handle);
             presence::watch(handle);
+            // Start her core (STT → LLM → TTS) unless one is already running; restart it if it dies.
+            core_supervisor::setup(handle);
             // Debug builds: HIKARI_OPEN=studio,chat opens those panels at launch (testing without the tray).
             #[cfg(debug_assertions)]
             if let Ok(list) = std::env::var("HIKARI_OPEN") {
@@ -102,6 +105,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Hikari")
         .run(|_app, _event| {
+            // Quitting: stop the core we started (one we found running is left alone).
+            if let tauri::RunEvent::Exit = _event
+                && let Some(sup) = tauri::Manager::try_state::<
+                    std::sync::Arc<core_supervisor::CoreSupervisor>,
+                >(_app)
+            {
+                sup.shutdown();
+            }
             // Dock icon clicked (or app relaunched from Finder): bring her back.
             #[cfg(target_os = "macos")]
             use tauri::Manager;

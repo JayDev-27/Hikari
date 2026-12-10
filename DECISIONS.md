@@ -2,6 +2,31 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — The app starts the core itself (A + B)
+
+Until now Hikari.app only connected to a core someone had started with `pnpm core`, so double-clicking it gave an
+offline character. `src-tauri/src/core_supervisor.rs` (a B change in A's folder, for the integration) now:
+
+- **Leaves a running core alone.** If `127.0.0.1:8765` already answers (a developer's `pnpm core`, the fake core) it
+  starts nothing, and checks every 3 s so it can step in when that core goes away.
+- **Finds the core:** a bundled `Resources/hikari-core/bin/hikari-core` (the M8 python-build-standalone sidecar, not
+  built yet), else `uv run hikari-core` in the repo's `core/` (`HIKARI_CORE_DIR`, or found by walking up from the app
+  binary; `uv` looked up in `~/.local/bin`, `~/.cargo/bin`, Homebrew). So today it works from a checkout, not on a
+  fresh Mac.
+- **Passes keys and choices at spawn,** as agreed on 2026-11-26: each Keychain key as `HIKARI_KEY_<PROVIDER>`, the
+  Conversation provider/model from Settings as `HIKARI_LLM_PROVIDER` / `HIKARI_LLM_MODEL` ("local" = Ollama; "auto"
+  = the core's default). A cloud provider with no saved key runs on the local model instead. Keys never cross the
+  WebSocket, and Python never reads the Keychain.
+- **Restarts it** when the LLM choice or the set of keys changes (`settings://changed`, or a key saved/removed in
+  Settings), and after a crash with backoff (2, 5, 15, 30, then 60 s). Its output goes to
+  `~/Library/Logs/com.hikari.companion/core.log`. Quitting the app stops the core it started. `HIKARI_NO_CORE=1`
+  turns it off.
+
+The core gained presets for the rest of the Settings catalogue (Gemini, Anthropic, DeepSeek, Mistral, through their
+OpenAI-compatible endpoints), and a local model picked in Settings that isn't pulled falls back to an installed one
+instead of failing every reply. `settings.update` over the WebSocket (DECISIONS 2026-11-26) is still not in the
+protocol: a restart costs ~15 s of model loading, acceptable for a setting changed rarely.
+
 ## 2026-12-10 — Mood engine, and fixes from the first whole-app test (B)
 
 The real Tauri app (`Hikari.app`, debug bundle) was run against the real core (Hima-ASR, `qwen3.5:4b`, Kokoro) on an
