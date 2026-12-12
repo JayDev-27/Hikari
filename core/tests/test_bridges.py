@@ -890,7 +890,7 @@ async def test_partial_memory_list_delivery_never_publishes_numbered_picks(core)
     assert any("Run /memories first" in s for s in ch.sent)
 
 
-async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(core):
+async def test_failed_confirmation_never_repeats_a_completed_delete(core):
     url, _, hub = core
     first = remember(hub, "first memory", when=DAY + 2)
     second = remember(hub, "second memory", when=DAY + 1)
@@ -900,10 +900,11 @@ async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(co
     ch.fail_on_send = len(ch.sent) + 1  # the next /forget confirmation fails once
     await relay.handle(ch, "chat", text="/forget 1")
     assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
+    hub.memory.upsert(first.to_item())
     ch.fail_on_send = None
     await relay.handle(ch, "chat", text="/forget 1")
-    assert hub.memory.get(second.id) is not None
-    assert "Forgotten: first memory" in ch.sent[-1]
+    assert hub.memory.get(first.id) is not None and hub.memory.get(second.id) is not None
+    assert "unavailable" in ch.sent[-1]
 
 
 async def test_concurrent_forgets_in_one_chat_preserve_other_selections(core):
@@ -994,3 +995,27 @@ async def test_forget_disconnect_reports_error_and_keeps_number_for_retry(core, 
     assert hub.memory.get(second.id) is not None
     await relay.handle(ch, "chat", text="/forget 2")
     assert hub.memory.get(first.id) is not None and hub.memory.get(second.id) is None
+
+
+async def test_queued_forget_cannot_target_a_replacement_list(core):
+    url, _, hub = core
+    old = remember(hub, "old")
+    relay, ch = Relay(CoreClient(url)), FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    new = remember(hub, "new", when=DAY + 1)
+    await asyncio.gather(
+        relay.handle(ch, "chat", text="/memories"),
+        relay.handle(ch, "chat", text="/forget 1"),
+    )
+    assert "list changed" in ch.sent[-1]
+    assert hub.memory.get(old.id) is not None and hub.memory.get(new.id) is not None
+
+
+async def test_empty_character_never_queries_all_memories(core):
+    url, _, hub = core
+    remember(hub, "private memory")
+    client = CoreClient(url)
+    await client.select_character("", "Unnamed", "Empty id")
+    ch = FakeChannel()
+    await Relay(client).handle(ch, "chat", text="/memories")
+    assert "Select a character" in ch.sent[-1] and "private memory" not in ch.sent[-1]

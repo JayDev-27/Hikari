@@ -176,8 +176,13 @@ class CoreClient:
                 if msg.get("type") == "error":
                     raise CoreError(f"{payload.get('code')}: {payload.get('message')}")
                 if msg.get("type") == "hello":
-                    for f in after or []:
-                        await ws.send(f)
+                    if after:
+                        for f in after:
+                            await ws.send(f)
+                        # The core handles frames in order. Wait for a second hello after character.select.
+                        after = None
+                        await ws.send(_env("hello", {"role": "console", "protocolVersion": PROTOCOL_VERSION}))
+                        continue
                     return list(payload.get("capabilities") or [])
             raise CoreError("the core closed the connection before hello")
 

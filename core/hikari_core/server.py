@@ -270,6 +270,8 @@ class Hub:
         try:
             if self.memory is None:
                 raise RuntimeError("memory is turned off in the core (--no-memory)")
+            if client.active_memory and not self.character.id.strip():
+                raise ValueError("Select a character before using memory commands.")
             if type_ == "memory.query":
                 namespace = self.character.id if client.active_memory else p.namespace
                 items, total = self.memory.query(p.q or "", p.kind, namespace, p.limit or 40, p.offset or 0)
@@ -277,6 +279,9 @@ class Hub:
                     client, "memory.results", {"items": [m.to_item() for m in items], "total": total}, reply_to=msg_id
                 )
             elif type_ == "memory.upsert":
+                # The desktop edits existing rows. A stale draft must not recreate a forgotten memory.
+                if client.role == "ui" and p.createdAt is not None and self.memory.get(p.id) is None:
+                    raise ValueError("This memory was deleted. Refresh before editing.")
                 self.memory.upsert(p.model_dump(exclude_none=True))
             else:
                 # A desktop switch can invalidate a list between display and deletion.

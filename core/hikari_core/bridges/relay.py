@@ -189,17 +189,20 @@ class Relay:
                     if pending_picks:
                         self.memory_picks[(channel.name, chat)] = pending_picks
             case "forget":
+                key = (channel.name, chat)
+                displayed = self.memory_picks.get(key)
                 async with self._memory_lock:
-                    message, deleted_number = await self._forget(channel, chat, arg)
+                    if self.memory_picks.get(key) is not displayed:
+                        message = "The list changed. Run /memories again before deleting."
+                    else:
+                        message, deleted_number = await self._forget(channel, chat, arg)
+                        # Once acknowledged by the core, never issue the delete again, even if delivery fails.
+                        if deleted_number is not None:
+                            del self.memory_picks[key][deleted_number]
+                            if not self.memory_picks[key]:
+                                self.memory_picks.pop(key, None)
                     for part in split_message(message, channel.max_len):
                         await channel.send_text(chat, part)
-                    # Consume only after the confirmation was delivered. If sending fails, retrying
-                    # the same number still targets the same ID rather than the next memory.
-                    if deleted_number is not None:
-                        key = (channel.name, chat)
-                        del self.memory_picks[key][deleted_number]
-                        if not self.memory_picks[key]:
-                            self.memory_picks.pop(key, None)
             case _:
                 return False
         return True

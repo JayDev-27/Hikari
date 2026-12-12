@@ -327,3 +327,15 @@ def test_cli_memory_flags(monkeypatch, tmp_path):
     assert not from_env_and_args(["--no-memory"]).memory
     assert from_env_and_args(["--memory-db", str(tmp_path / "m.db")]).memory_db.endswith("m.db")
     assert Config().memory_db == ":memory:"  # the dataclass default never touches the disk (tests)
+
+
+def test_stale_desktop_edit_cannot_recreate_a_forgotten_memory():
+    client, _, hub = make()
+    item = hub.memory.add("hikari", "fact", "Old draft").to_item()
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        hub.memory.delete([item["id"]])
+        ws.send_json(env("memory.upsert", {**item, "text": "Stale edit"}, id="edit"))
+        error = ws.receive_json()
+        assert error["replyTo"] == "edit" and error["payload"]["code"] == "memory.upsert_failed"
+        assert hub.memory.get(item["id"]) is None
