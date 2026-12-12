@@ -167,6 +167,8 @@ class MemoryItem(BaseModel):
     createdAt: float | None = None
     updatedAt: float | None = None
     sourceTurnId: str | None = None
+    revision: int | None = None
+    expectedRevision: int | None = None
 
 
 class MemoryResults(BaseModel):
@@ -368,7 +370,7 @@ class HikariProtocol(RootModel[Envelope]):
         title="HikariProtocol",
     )
 
-PROTOCOL_VERSION = "0.2.0"
+PROTOCOL_VERSION = "0.3.0"
 
 # Message type → payload model (schema `x-payloads`).
 PAYLOADS: dict[str, type[BaseModel]] = {
