@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import OrderedDict
@@ -101,6 +102,8 @@ class Relay:
         # The last /memories list per chat: (memory id, shown text) in the order shown. Kept per platform and chat, so
         # one chat can't delete what another chat picked, and /forget reaches the id, never the number.
         self.memory_picks: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        # Serialize list presentation, deletion, and persona changes across concurrent WhatsApp callbacks.
+        self._memory_lock = asyncio.Lock()
 
     def voice_mode(self, channel: Channel, chat: str) -> str:
         return self.chat_voice.get((channel.name, chat), self.voice_replies)
@@ -175,13 +178,23 @@ class Relay:
                     self.chat_voice[(channel.name, chat)] = mode
                     await channel.send_text(chat, f"Voice replies: {mode}.")
             case "persona" | "character":
-                await channel.send_text(chat, await self._persona(arg))
+                async with self._memory_lock:
+                    await channel.send_text(chat, await self._persona(arg))
             case "memories":
-                # The list can be longer than one message allows.
-                for part in split_message(await self._memories(channel, chat, arg), channel.max_len):
-                    await channel.send_text(chat, part)
+                async with self._memory_lock:
+                    message, pending_picks = await self._memories(channel, chat, arg)
+                    # A successful query supersedes the old list. Publish new picks only after every chunk sends.
+                    if pending_picks is not None:
+                        self.memory_picks.pop((channel.name, chat), None)
+                    for part in split_message(message, channel.max_len):
+                        await channel.send_text(chat, part)
+                    if pending_picks:
+                        self.memory_picks[(channel.name, chat)] = pending_picks
             case "forget":
-                await channel.send_text(chat, await self._forget(channel, chat, arg))
+                async with self._memory_lock:
+                    message = await self._forget(channel, chat, arg)
+                    for part in split_message(message, channel.max_len):
+                        await channel.send_text(chat, part)
             case _:
                 return False
         return True
@@ -219,18 +232,18 @@ class Relay:
         self.memory_picks.clear()  # the list a chat may /forget from belonged to the previous character
         return f"Switched to {pack.display_name}."
 
-    async def _memories(self, channel: Channel, chat: str, arg: str) -> str:
+    async def _memories(self, channel: Channel, chat: str, arg: str) -> tuple[str, list[tuple[str, str]] | None]:
         """`/memories [words]`: the current character's memories, newest first or best match first, numbered."""
         search = arg.strip()
         try:
             items, total = await self.core.query_memories(search, namespace=self.character_id, limit=MEMORIES_LIMIT)
         except CoreError as e:
             log.warning("[%s] memories: %s", channel.name, e)
-            return self._memory_note(e)
+            return self._memory_note(e), None
         if not items:
             if search:
-                return f"No memories match {search!r}."
-            return "Nothing remembered for this character yet. She saves things as you talk."
+                return f"No memories match {search!r}.", []
+            return "Nothing remembered for this character yet. She saves things as you talk.", []
         header = f"Memories matching {search!r} ({total}):" if search else f"Memories ({total}):"
         picks: list[tuple[str, str]] = []
         lines = [header]
@@ -239,11 +252,10 @@ class Relay:
             picks.append((str(item.get("id") or ""), text))
             meta = ", ".join(part for part in (str(item.get("kind") or ""), short_date(item.get("updatedAt"))) if part)
             lines.append(f"{number}. {text}" + (f" — {meta}" if meta else ""))
-        self.memory_picks[(channel.name, chat)] = picks
         if total > len(picks):
             lines.append(f"Showing {len(picks)} of {total}. Search with /memories <words>.")
         lines.append("Delete one with /forget <number>.")
-        return "\n".join(lines)
+        return "\n".join(lines), picks
 
     async def _forget(self, channel: Channel, chat: str, arg: str) -> str:
         """`/forget <number>`: deletes that entry of this chat's last /memories list, by its memory id."""
@@ -263,7 +275,10 @@ class Relay:
         except CoreError as e:
             log.warning("[%s] forget: %s", channel.name, e)
             return self._memory_note(e)  # keep the list, so the owner can retry the same number
-        picks.pop(index - 1)
+        # Consume the selected memory by stable ID, not its potentially stale list position.
+        current = self.memory_picks.get(key, [])
+        self.memory_picks[key] = [pick for pick in current if pick[0] != memory_id]
+        picks = self.memory_picks[key]
         if not picks:
             self.memory_picks.pop(key, None)
         forgotten = f"Forgotten: {text}" if text else "Forgotten."
