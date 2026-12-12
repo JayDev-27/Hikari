@@ -893,9 +893,9 @@ async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(co
     first = remember(hub, "first memory", when=DAY + 2)
     second = remember(hub, "second memory", when=DAY + 1)
     relay = Relay(CoreClient(url, timeout_s=20))
-    ch = FakeChannel(fail_on_send=1)
+    ch = FakeChannel()
     await relay.handle(ch, "chat", text="/memories")
-    ch.fail_on_send = 3  # list was sent; the next /forget confirmation fails once
+    ch.fail_on_send = len(ch.sent) + 1  # the next /forget confirmation fails once
     await relay.handle(ch, "chat", text="/forget 1")
     assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
     ch.fail_on_send = None
