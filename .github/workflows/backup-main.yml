@@ -1,0 +1,33 @@
+name: Back up main
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# Serialize writes and ignore delayed runs for pushes that have since been superseded.
+concurrency:
+  group: backup-main
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.repository == 'JayDev-27/Hikari' && !github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Save the previous tip, including for multi-commit pushes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY/git"
+          current=$(gh api "$repo/ref/heads/main" --jq .object.sha)
+          if [[ "$current" != "$AFTER" ]]; then
+            echo "A newer push owns the backup."
+            exit 0
+          fi
+          gh api --method PATCH "$repo/refs/heads/backup-main" -f sha="$BEFORE" -F force=true

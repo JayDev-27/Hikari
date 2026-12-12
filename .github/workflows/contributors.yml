@@ -45,4 +45,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "docs: refresh contributor photos"
           git pull --rebase origin main
-          git push origin HEAD:main
+          # GITHUB_TOKEN pushes do not trigger the backup workflow. Move both refs together.
+          git push --atomic origin HEAD:main HEAD^:refs/heads/backup-main
