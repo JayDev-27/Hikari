@@ -883,6 +883,7 @@ async def test_partial_memory_list_delivery_never_publishes_numbered_picks(core)
     relay = Relay(CoreClient(url, timeout_s=20))
     ch = FakeChannel(max_len=45, fail_on_send=2)
     await relay.handle(ch, "chat", text="/memories")
+    ch.fail_on_send = None
     await relay.handle(ch, "chat", text="/forget 1")
     assert len(ch.sent) == 1
     assert "Run /memories first" in ch.sent[-1]
