@@ -334,8 +334,37 @@ def test_stale_desktop_edit_cannot_recreate_a_forgotten_memory():
     item = hub.memory.add("hikari", "fact", "Old draft").to_item()
     with client, client.websocket_connect("/ws") as ws:
         hello(ws)
+        ws.send_json(env("memory.query", {"namespace": "hikari"}, id="list"))
+        assert ws.receive_json()["payload"]["items"][0]["id"] == item["id"]
         hub.memory.delete([item["id"]])
         ws.send_json(env("memory.upsert", {**item, "text": "Stale edit"}, id="edit"))
         error = ws.receive_json()
         assert error["replyTo"] == "edit" and error["payload"]["code"] == "memory.upsert_failed"
         assert hub.memory.get(item["id"]) is None
+
+
+def test_ui_can_create_timestamped_memory():
+    client, _, hub = make()
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        item = {"id": "new", "kind": "fact", "text": "New memory", "createdAt": 1765000000000}
+        ws.send_json(env("memory.upsert", item, id="add"))
+        ws.send_json(env("memory.query", {}, id="list"))
+        assert ws.receive_json()["payload"]["items"][0]["createdAt"] == item["createdAt"]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_pending_extraction_skips_deleted_or_replaced_target(store, replace):
+    old = store.add("mao", "fact", "The user lives in Delhi.")
+
+    class Delayed(MockLLM):
+        async def stream(self, messages):
+            assert old.id in messages[-1]["content"]
+            store.delete([old.id])
+            if replace:
+                store.upsert({**old.to_item(), "text": "Replacement"})
+            yield f'[{{"op":"update","id":"{old.id}","text":"Moved to Pune."}}]'
+
+    exchanges = [{"role": "user", "content": "I moved to Pune from Delhi"}]
+    assert asyncio.run(extract(Delayed(), store, "mao", "Mao", exchanges)) == []
+    assert [m.text for m in store.query(namespace="mao")[0]] == (["Replacement"] if replace else [])

@@ -137,7 +137,7 @@ class CoreClient:
             except TimeoutError as e:
                 raise CoreError(f"the core didn't answer the memory request within {MEMORY_TIMEOUT_S:.0f} s") from e
             except ConnectionClosed as e:
-                raise CoreError("The connection closed. Please retry the memory command.") from e
+                raise CoreError("The connection closed before confirmation.") from e
             except OSError as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 

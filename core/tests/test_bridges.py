@@ -977,7 +977,7 @@ async def test_external_character_switch_blocks_stale_delete_and_scopes_next_lis
     assert "new character memory" in ch.sent[-1] and "original memory" not in ch.sent[-1]
 
 
-async def test_forget_disconnect_reports_error_and_keeps_number_for_retry(core, monkeypatch):
+async def test_forget_disconnect_requires_fresh_list_before_retry(core, monkeypatch):
     url, _, hub = core
     first = remember(hub, "first", when=DAY + 1)
     second = remember(hub, "second")
@@ -991,7 +991,10 @@ async def test_forget_disconnect_reports_error_and_keeps_number_for_retry(core, 
     with monkeypatch.context() as patch:
         patch.setattr(client, "_memory_run", disconnect)
         await relay.handle(ch, "chat", text="/forget 2")
-    assert "Please retry" in ch.sent[-1]
+    assert "connection closed" in ch.sent[-1] and "Run /memories" in ch.sent[-1]
+    await relay.handle(ch, "chat", text="/forget 2")
+    assert "Run /memories first" in ch.sent[-1]
+    await relay.handle(ch, "chat", text="/memories")
     assert hub.memory.get(second.id) is not None
     await relay.handle(ch, "chat", text="/forget 2")
     assert hub.memory.get(first.id) is not None and hub.memory.get(second.id) is None

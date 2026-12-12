@@ -158,7 +158,14 @@ async def extract(
     existing = store.search(probe, namespace=namespace, k=12, touch=False) if probe.strip() else []
     prompt = build_prompt(name, exchanges, [(m.id, m.text) for m in existing])
     reply = "".join([d async for d in llm.stream([{"role": "user", "content": prompt}])])
-    ops = parse_ops(reply, {m.id for m in existing})
+    # The owner can edit, forget or replace a target while the model streams. Only accept
+    # updates to the same visible content the model saw. Recall counters do not affect edits.
+    unchanged = {
+        m.id
+        for m in existing
+        if (current := store.get(m.id)) is not None and current.valid_to is None and current.to_item() == m.to_item()
+    }
+    ops = parse_ops(reply, unchanged)
     done = apply_ops(store, namespace, ops, source_turn_id, name=name)
     log.info("memory: %d change(s) for %s%s", len(done), namespace, "".join(f"\n  {d}" for d in done))
     return done
