@@ -40,6 +40,28 @@ def test_upsert_query_edit_delete(store):
     assert store.query(q="Sharma") == ([], 0) and store.query()[1] == 2  # all namespaces
 
 
+def test_upsert_rejects_a_stale_revision(store):
+    original = store.add("mao", "fact", "The user lives in Delhi.")
+    revision = original.revision
+    updated = store.upsert({**original.to_item(), "text": "The user moved to Pune."})
+    assert updated.revision == revision + 1
+    with pytest.raises(ValueError, match="changed or was deleted"):
+        store.upsert(
+            {"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": revision}
+        )
+    assert store.get(original.id).text == "The user moved to Pune."
+
+
+def test_upsert_cannot_resurrect_a_memory_deleted_after_it_was_loaded(store):
+    original = store.add("mao", "fact", "The user has a cat.")
+    store.delete([original.id])
+    with pytest.raises(ValueError, match="changed or was deleted"):
+        store.upsert(
+            {"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": original.revision}
+        )
+    assert store.get(original.id) is None
+
+
 def test_upsert_rejects_bad_items(store):
     with pytest.raises(ValueError):
         store.upsert({"kind": "fact", "text": "  "})
