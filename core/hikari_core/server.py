@@ -65,6 +65,8 @@ def major(version: str) -> str:
 class Client:
     ws: WebSocket
     role: str = "?"
+    active_memory: bool = False
+    displayed_memories: dict[str, int] = field(default_factory=dict)
     audio: list[np.ndarray] = field(default_factory=list)
     audio_rate: int = 16000
     detector: TurnDetector | None = None  # always-listening turn-taking, created on the first open-mic chunk
@@ -269,14 +271,30 @@ class Hub:
         try:
             if self.memory is None:
                 raise RuntimeError("memory is turned off in the core (--no-memory)")
+            if client.active_memory and not self.character.id.strip():
+                raise ValueError("Select a character before using memory commands.")
             if type_ == "memory.query":
-                items, total = self.memory.query(p.q or "", p.kind, p.namespace, p.limit or 40, p.offset or 0)
+                namespace = self.character.id if client.active_memory else p.namespace
+                items, total = self.memory.query(p.q or "", p.kind, namespace, p.limit or 40, p.offset or 0)
+                if client.role == "ui":
+                    client.displayed_memories.update((m.id, m.created_at) for m in items)
                 await self.send(
                     client, "memory.results", {"items": [m.to_item() for m in items], "total": total}, reply_to=msg_id
                 )
             elif type_ == "memory.upsert":
+                # The desktop edits existing rows. A stale draft must not recreate a forgotten memory.
+                if p.id in client.displayed_memories and client.displayed_memories[p.id] == p.createdAt:
+                    current = self.memory.get(p.id)
+                    if current is None or current.created_at != p.createdAt:
+                        raise ValueError("This memory was deleted. Refresh before editing.")
                 self.memory.upsert(p.model_dump(exclude_none=True))
             else:
+                # A desktop switch can invalidate a list between display and deletion.
+                if client.active_memory:
+                    for mid in p.ids:
+                        item = self.memory.get(mid)
+                        if item and item.namespace != self.character.id:
+                            raise ValueError("The active character changed. Run /memories again.")
                 self.memory.delete(list(p.ids))
         except Exception as e:  # noqa: BLE001 - any failure goes to the app, never up into the socket
             log.warning("%s failed: %s", type_, e)
@@ -334,6 +352,7 @@ class Hub:
 
     async def on_hello(self, client: Client, p) -> None:
         client.role = p.role
+        client.active_memory = "memory.active" in (p.capabilities or [])
         log.info("hello from %s (protocol %s)", p.role, p.protocolVersion)
         await self.send(
             client,
@@ -341,7 +360,7 @@ class Hub:
             {
                 "role": "core",
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": ["stt", "llm", "tts", "tts.chunk.phonemes", "barge_in", "avatar.cues"],
+                "capabilities": ["stt", "llm", "tts", "tts.chunk.phonemes", "barge_in", "avatar.cues", "memory.active"],
             },
         )
         if major(p.protocolVersion) != major(PROTOCOL_VERSION):

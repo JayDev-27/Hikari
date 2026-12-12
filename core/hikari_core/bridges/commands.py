@@ -22,6 +22,8 @@ COMMANDS = {
     "status": "Check whether the Mac is answering, which character is active, and voice reply settings",
     "persona": "List characters or switch the desktop character with /persona <id>",
     "voice": "Set voice replies with /voice on, /voice off, or /voice mirror",
+    "memories": "See what she remembers: /memories, or /memories <words> to search",
+    "forget": "Delete a memory from the last /memories list: /forget <number>",
     "help": "Show this command list",
 }
 HELP = "\n".join(

@@ -17,11 +17,12 @@ import httpx
 import numpy as np
 import pytest
 import uvicorn
+from websockets.exceptions import ConnectionClosedError
 
 from hikari_core.bridges.__main__ import build, load_env_file, parse_args
 from hikari_core.bridges.commands import HELP, load_packs, parse_command
 from hikari_core.bridges.core_client import CoreClient
-from hikari_core.bridges.relay import Relay, Seen, parse_allowlist, split_message
+from hikari_core.bridges.relay import Relay, Seen, parse_allowlist, short_date, split_message
 from hikari_core.bridges.telegram import TelegramChannel, TelegramConfig
 from hikari_core.bridges.voice import VoiceUnavailable, decode_voice, encode_voice, ffmpeg_path
 from hikari_core.bridges.whatsapp import WEBHOOK_PATH, WhatsAppChannel, WhatsAppConfig, valid_signature
@@ -409,7 +410,7 @@ async def test_telegram_registers_commands_once_before_polling(registration_fail
     assert payload == {
         "commands": [
             {"command": name, "description": HELP.split(f"/{name}: ", 1)[1].splitlines()[0]}
-            for name in ("status", "persona", "voice", "help")
+            for name in ("status", "persona", "voice", "memories", "forget", "help")
         ]
     }
     if registration_fails:
@@ -650,6 +651,7 @@ async def test_help_and_unknown_commands(core):
     body = wa_text("/help", "wamid.c1")
     await post_webhook(ch, body, sign(body))
     assert not llm.calls and "/persona" in sent_texts(api)[0]
+    assert "/memories" in sent_texts(api)[0] and "/forget" in sent_texts(api)[0]
     body = wa_text("/shrug ok", "wamid.c2")  # not a bridge command: Hikari gets it
     await post_webhook(ch, body, sign(body))
     assert llm.calls[-1][-1]["content"] == "/shrug ok"
@@ -688,3 +690,335 @@ async def test_status_when_core_is_down():
     body = wa_text("/status", "wamid.s1")
     await post_webhook(ch, body, sign(body))
     assert "pnpm core" in sent_texts(api)[0] and "Voice replies: mirror" in sent_texts(api)[0]
+
+
+# ---------- memories: /memories and /forget ----------
+
+DAY = 1_765_000_000_000  # a fixed timestamp in ms, so "newest first" is deterministic
+
+
+def remember(hub, text: str, *, when: int = DAY, namespace: str = "hikari", kind: str = "fact"):
+    return hub.memory.upsert({"namespace": namespace, "kind": kind, "text": text, "updatedAt": when})
+
+
+class FakeChannel:
+    """A channel that keeps what the relay sends. A small `max_len` makes the splitting visible."""
+
+    name = "fake"
+
+    def __init__(self, max_len: int = 4096, fail_on_send: int | None = None) -> None:
+        self.max_len = max_len
+        self.sent: list[str] = []
+        self.fail_on_send = fail_on_send
+
+    async def send_text(self, chat: str, text: str) -> None:
+        if self.fail_on_send == len(self.sent) + 1:
+            raise RuntimeError("simulated channel delivery failure")
+        self.sent.append(text)
+
+    async def send_voice(self, chat: str, ogg: bytes) -> None:
+        raise AssertionError("these tests never ask for voice")
+
+
+def test_short_date_formats_and_ignores_missing_timestamps():
+    assert short_date(DAY) == "6 Dec"
+    assert short_date(0) == "" and short_date(None) == "" and short_date("soon") == ""
+
+
+async def test_memories_lists_the_character_newest_first(core):
+    url, llm, hub = core
+    remember(hub, "lives in Delhi", when=DAY)
+    remember(hub, "likes masala chai", when=DAY + 1000)
+    remember(hub, "works at a hospital", when=DAY + 2000)
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    body = wa_text("/memories", "wamid.mem1")
+    await post_webhook(ch, body, sign(body))
+    [text] = sent_texts(api)
+    lines = text.splitlines()
+    assert lines[0] == "Memories (3):"
+    assert lines[1].startswith("1. works at a hospital — fact, 6 Dec")
+    assert lines[2].startswith("2. likes masala chai")
+    assert lines[3].startswith("3. lives in Delhi")
+    assert lines[-1] == "Delete one with /forget <number>."
+    assert not llm.calls  # a bridge command, never a turn
+
+
+async def test_memories_shows_at_most_ten(core):
+    url, _, hub = core
+    for i in range(12):
+        remember(hub, f"memory {i}", when=DAY + i)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    lines = ch.sent[0].splitlines()
+    assert lines[0] == "Memories (12):"
+    assert [line.split(".", 1)[0] for line in lines[1:11]] == [str(n) for n in range(1, 11)]
+    assert "Showing 10 of 12. Search with /memories <words>." in lines
+
+
+async def test_memories_searches_with_the_words_after_the_command(core):
+    url, _, hub = core
+    remember(hub, "likes masala chai")
+    remember(hub, "lives in Pune")
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    body = wa_text("/memories chai", "wamid.mem2")
+    await post_webhook(ch, body, sign(body))
+    [text] = sent_texts(api)
+    assert text.startswith("Memories matching 'chai' (1):")
+    assert "masala chai" in text and "Pune" not in text
+
+
+async def test_memories_when_there_is_nothing_to_show(core):
+    url, _, hub = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    for i, text in enumerate(("/memories", "/memories zzzz")):
+        body = wa_text(text, f"wamid.mem3{i}")
+        await post_webhook(ch, body, sign(body))
+    empty, no_match = sent_texts(api)
+    assert empty == "Nothing remembered for this character yet. She saves things as you talk."
+    assert no_match == "No memories match 'zzzz'."
+
+
+async def test_forget_deletes_the_numbered_memory_by_its_id(core):
+    url, _, hub = core
+    delhi = remember(hub, "lives in Delhi", when=DAY)
+    chai = remember(hub, "likes masala chai", when=DAY + 1000)
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    for i, text in enumerate(("/memories", "/forget 1")):
+        body = wa_text(text, f"wamid.fg{i}")
+        await post_webhook(ch, body, sign(body))
+    listing, first = sent_texts(api)
+    assert "1. likes masala chai" in listing  # newest first
+    assert first == "Forgotten: likes masala chai\n1 left in that list."
+    assert hub.memory.get(chai.id) is None and hub.memory.get(delhi.id) is not None
+    # Keep the original displayed numbers.
+    body = wa_text("/forget 2", "wamid.fg2")
+    await post_webhook(ch, body, sign(body))
+    assert sent_texts(api)[-1] == "Forgotten: lives in Delhi\nThat was the last one in the list."
+    assert hub.memory.get(delhi.id) is None
+
+
+async def test_forget_needs_the_list_and_a_number_from_it(core):
+    url, _, hub = core
+    kept = remember(hub, "the only memory")
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    for i, text in enumerate(("/forget 1", "/memories", "/forget 2", "/forget ²", "/forget 0", "/forget #1")):
+        body = wa_text(text, f"wamid.fb{i}")
+        await post_webhook(ch, body, sign(body))
+    no_list, _, too_high, not_a_number, zero, done = sent_texts(api)
+    assert no_list == "Run /memories first, then /forget <number> from that list."
+    assert too_high == "That number is unavailable. Run /memories again."
+    assert not_a_number == "Use /forget <number> from the last /memories list."
+    assert zero == too_high
+    assert done.startswith("Forgotten: the only memory")
+    assert hub.memory.get(kept.id) is None
+
+
+async def test_forget_is_isolated_by_platform_and_chat(core):
+    url, _, hub = core
+    kept = remember(hub, "lives in Delhi")
+    relay = Relay(CoreClient(url, timeout_s=20))
+    wa, tg, other = FakeChannel(), FakeChannel(), FakeChannel()
+    wa.name, tg.name, other.name = "whatsapp", "telegram", "whatsapp"
+    await relay.handle(wa, "919876543210", text="/memories")
+    await relay.handle(tg, "424242", text="/forget 1")
+    await relay.handle(other, "15550001111", text="/forget 1")
+    assert "Run /memories first" in tg.sent[-1] and "Run /memories first" in other.sent[-1]
+    assert hub.memory.get(kept.id) is not None  # nothing deleted from another chat
+    await relay.handle(wa, "919876543210", text="/forget 1")
+    assert wa.sent[-1].startswith("Forgotten: lives in Delhi")
+    assert hub.memory.get(kept.id) is None
+
+
+async def test_memories_splits_a_long_list_to_fit_the_platform(core):
+    url, _, hub = core
+    markers = ("alpha-memory", "beta-memory", "gamma-memory")
+    for i, marker in enumerate(markers):
+        remember(hub, f"{marker} " + "with quite a few more words in it " * 2, when=DAY + i)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel(max_len=80)
+    await relay.handle(ch, "chat", text="/memories")
+    assert len(ch.sent) > 1  # it did not fit in one message
+    assert all(0 < len(part) <= 80 for part in ch.sent)
+    joined = " ".join(ch.sent)
+    assert all(marker in joined for marker in markers)  # nothing lost
+
+
+async def test_memories_follow_the_character_this_bridge_selected(core, tmp_path):
+    url, _, hub = core
+    make_packs(tmp_path)
+    remember(hub, "likes masala chai", namespace="hikari")
+    remember(hub, "hates the bomb", namespace="reze", when=DAY + 5000)
+    api = FakeAPI()
+    ch = whatsapp(api, url, packs=lambda: load_packs(tmp_path))
+    for i, text in enumerate(("/memories", "/persona reze", "/memories")):
+        body = wa_text(text, f"wamid.ns{i}")
+        await post_webhook(ch, body, sign(body))
+    hikari_list, switched, reze_list = sent_texts(api)
+    assert "masala chai" in hikari_list and "hates the bomb" not in hikari_list
+    assert switched == "Switched to Reze."
+    assert "hates the bomb" in reze_list and "masala chai" not in reze_list
+
+
+async def test_empty_memory_search_invalidates_the_previous_selection(core):
+    url, _, hub = core
+    item = remember(hub, "likes masala chai")
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await relay.handle(ch, "chat", text="/memories no-such-memory")
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(item.id) is not None
+    assert "Run /memories first" in ch.sent[-1]
+
+
+async def test_partial_memory_list_delivery_never_publishes_numbered_picks(core):
+    url, _, hub = core
+    remember(hub, "first memory " + "long text " * 8, when=DAY + 2)
+    remember(hub, "second memory " + "long text " * 8, when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel(max_len=45, fail_on_send=2)
+    await relay.handle(ch, "chat", text="/memories")
+    assert len(ch.sent) == 1
+    ch.fail_on_send = None
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert any("Run /memories first" in s for s in ch.sent)
+
+
+async def test_failed_confirmation_never_repeats_a_completed_delete(core):
+    url, _, hub = core
+    first = remember(hub, "first memory", when=DAY + 2)
+    second = remember(hub, "second memory", when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    ch.fail_on_send = len(ch.sent) + 1  # the next /forget confirmation fails once
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
+    hub.memory.upsert(first.to_item())
+    ch.fail_on_send = None
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(first.id) is not None and hub.memory.get(second.id) is not None
+    assert "unavailable" in ch.sent[-1]
+
+
+async def test_concurrent_forgets_in_one_chat_preserve_other_selections(core):
+    url, _, hub = core
+    first = remember(hub, "first memory", when=DAY + 2)
+    second = remember(hub, "second memory", when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await asyncio.gather(
+        relay.handle(ch, "chat", text="/forget 1"),
+        relay.handle(ch, "chat", text="/forget 1"),
+    )
+    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
+    assert sum(message.startswith("Forgotten:") for message in ch.sent) == 1
+
+
+async def test_memories_explains_core_problems(core):
+    url, _, hub = core
+    api = FakeAPI()
+    ch = whatsapp(api, url)
+    hub.memory = None  # the core was started with --no-memory
+    body = wa_text("/memories", "wamid.err1")
+    await post_webhook(ch, body, sign(body))
+    [text] = sent_texts(api)
+    assert "couldn't reach her memories" in text and "memory.query_failed" in text
+
+
+async def test_memories_and_forget_when_the_core_is_down():
+    api = FakeAPI()
+    ch = whatsapp(api, f"ws://127.0.0.1:{_free_port()}/ws")
+    for i, text in enumerate(("/memories", "/forget 1")):
+        body = wa_text(text, f"wamid.down{i}")
+        await post_webhook(ch, body, sign(body))
+    first, second = sent_texts(api)
+    assert "couldn't reach her memories" in first
+    assert second == "Run /memories first, then /forget <number> from that list."
+
+
+async def test_telegram_answers_memories_and_forget(core):
+    url, _, hub = core
+    kept = remember(hub, "likes masala chai", when=DAY)
+    gone = remember(hub, "lives in Delhi", when=DAY + 1000)
+    api = FakeAPI(
+        tg_updates(
+            tg_message(TG_OWNER, text="/memories"),
+            tg_message(TG_OWNER, text="/forget 1"),
+        )
+    )
+    await telegram(api, url).poll_once(timeout=0)
+    listing, forgotten = api.json_bodies("/sendMessage")
+    assert listing["text"].startswith("Memories (2):")
+    assert "1. lives in Delhi" in listing["text"]
+    assert forgotten["text"].startswith("Forgotten: lives in Delhi")
+    assert hub.memory.get(gone.id) is None and hub.memory.get(kept.id) is not None
+
+
+async def test_external_character_switch_blocks_stale_delete_and_scopes_next_list(core):
+    url, _, hub = core
+    old = remember(hub, "original memory")
+    remember(hub, "new character memory", namespace="reze")
+    relay = Relay(CoreClient(url))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await CoreClient(url).select_character("reze", "Reze", "Test character")
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert "active character changed" in ch.sent[-1]
+    assert hub.memory.get(old.id) is not None
+    await relay.handle(ch, "chat", text="/memories")
+    assert "new character memory" in ch.sent[-1] and "original memory" not in ch.sent[-1]
+
+
+async def test_forget_disconnect_requires_fresh_list_before_retry(core, monkeypatch):
+    url, _, hub = core
+    first = remember(hub, "first", when=DAY + 1)
+    second = remember(hub, "second")
+    client = CoreClient(url)
+    relay, ch = Relay(client), FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+
+    async def disconnect(*args):
+        raise ConnectionClosedError(None, None)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client, "_memory_run", disconnect)
+        await relay.handle(ch, "chat", text="/forget 2")
+    assert "connection closed" in ch.sent[-1] and "Run /memories" in ch.sent[-1]
+    await relay.handle(ch, "chat", text="/forget 2")
+    assert "Run /memories first" in ch.sent[-1]
+    await relay.handle(ch, "chat", text="/memories")
+    assert hub.memory.get(second.id) is not None
+    await relay.handle(ch, "chat", text="/forget 2")
+    assert hub.memory.get(first.id) is not None and hub.memory.get(second.id) is None
+
+
+async def test_queued_forget_cannot_target_a_replacement_list(core):
+    url, _, hub = core
+    old = remember(hub, "old")
+    relay, ch = Relay(CoreClient(url)), FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    new = remember(hub, "new", when=DAY + 1)
+    await asyncio.gather(
+        relay.handle(ch, "chat", text="/memories"),
+        relay.handle(ch, "chat", text="/forget 1"),
+    )
+    assert "list changed" in ch.sent[-1]
+    assert hub.memory.get(old.id) is not None and hub.memory.get(new.id) is not None
+
+
+async def test_empty_character_never_queries_all_memories(core):
+    url, _, hub = core
+    remember(hub, "private memory")
+    client = CoreClient(url)
+    await client.select_character("", "Unnamed", "Empty id")
+    ch = FakeChannel()
+    await Relay(client).handle(ch, "chat", text="/memories")
+    assert "Select a character" in ch.sent[-1] and "private memory" not in ch.sent[-1]
