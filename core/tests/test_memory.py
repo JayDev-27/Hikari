@@ -263,7 +263,7 @@ def test_memories_window_round_trip(assert_valid):
         ws.send_json(env("memory.query", {"namespace": "mao", "limit": 40, "offset": 0}, id="q1"))
         r1 = ws.receive_json()
         item = r1["payload"]["items"][0]
-        ws.send_json(env("memory.upsert", {**item, "text": "The user's name is Riya Sharma."}, id="u1"))
+        ws.send_json(env("memory.upsert", {**item, "text": "The user's name is Riya Sharma.", "expectedRevision": item["revision"]}, id="u1"))
         ws.send_json(env("memory.query", {"q": "Sharma"}, id="q2"))
         r2 = ws.receive_json()
         ws.send_json(env("memory.delete", {"ids": [item["id"]]}, id="d1"))
