@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 from ..audio import encode_pcm16
 from ..protocol import PROTOCOL_VERSION
@@ -135,6 +136,8 @@ class CoreClient:
                 return await asyncio.wait_for(self._memory_run(frames, request_id, ack_id), MEMORY_TIMEOUT_S)
             except TimeoutError as e:
                 raise CoreError(f"the core didn't answer the memory request within {MEMORY_TIMEOUT_S:.0f} s") from e
+            except ConnectionClosed as e:
+                raise CoreError("The connection closed. Please retry the memory command.") from e
             except OSError as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
