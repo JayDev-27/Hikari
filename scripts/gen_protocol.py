@@ -70,12 +70,12 @@ def generate() -> str:
 def main() -> int:
     text = generate()
     if "--check" in sys.argv:
-        if not OUT.exists() or OUT.read_text(encoding="utf-8") != text:
+        if not OUT.exists() or OUT.read_text() != text:
             print(f"{OUT.relative_to(ROOT)} is out of date: run scripts/gen_protocol.py", file=sys.stderr)
             return 1
         print("protocol.py up to date")
         return 0
-    OUT.write_text(text, encoding="utf-8")
+    OUT.write_text(text)
     print(f"wrote {OUT.relative_to(ROOT)}")
     return 0
 

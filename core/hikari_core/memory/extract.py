@@ -1,4 +1,4 @@
-"""Turn finished exchanges into long-term memories (mem0's ADD / UPDATE / NOOP pattern, research 04 Â§3.4).
+"""Turn finished exchanges into long-term memories (mem0's ADD / UPDATE / NOOP pattern, research 04 §3.4).
 
 The LLM sees the new exchanges and the existing memories most like them (with ids) and answers with JSON operations:
   {"op": "add", "kind": "fact" | "self", "text": "...", "importance": 0..1}
@@ -66,8 +66,7 @@ def build_prompt(
     who = {"user": "User", "assistant": name}
     conversation = "\n".join(f"{who.get(m['role'], m['role'])}: {m['content']}" for m in exchanges)
     known = "\n".join(f"{mid}: {text}" for mid, text in existing) or "(none)"
-    _now = now or datetime.now()
-    today = f"{_now:%A} {_now.day} {_now:%B %Y}"
+    today = (now or datetime.now()).strftime("%A %-d %B %Y")
     names = " and ".join(f'"{n}"' for n in her_names(name))
     name_rule = f"{names} are {name}'s names, never the user's: a user saying \"Hi {name}\" is greeting her."
     return PROMPT.format(name=name, existing=known, conversation=conversation, today=today, name_rule=name_rule)
@@ -128,11 +127,11 @@ def apply_ops(
             continue
         if op.op == "update" and op.id:
             new = store.supersede(op.id, namespace, op.text, importance=op.importance, source_turn_id=source_turn_id)
-            done.append(f"updated {op.id} â†’ {new.id}: {op.text}")
+            done.append(f"updated {op.id} → {new.id}: {op.text}")
             continue
         near = store.search(op.text, namespace=namespace, k=3, touch=False)
         if any(contained(op.text, m.text) for m in near):
-            continue  # every word of it is already in a memory ("lives in Pune" âŠ‚ "moved from Delhi, lives in Pune")
+            continue  # every word of it is already in a memory ("lives in Pune" ⊂ "moved from Delhi, lives in Pune")
         twins = [m for m in near if similarity(m.text, op.text) >= DUPLICATE]
         if twins:
             if len(op.text) > len(twins[0].text):

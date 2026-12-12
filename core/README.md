@@ -220,10 +220,9 @@ Good to know:
 Any other `/text` goes to her as a normal message. Switching the LLM from the phone isn't supported: the core picks its
 provider at start-up (`--llm-provider`) and the protocol has no message to change it.
 
-`/memories` reads the character this bridge last selected with `/persona`, or the core's default character (`hikari`)
-when nothing was selected here. The protocol has no message that asks the core which character is active, so a switch
-made in the desktop app only shows up after `/persona <id>` from the phone. `/memories` answers even when the core runs
-with `--no-memory`: it then says memory is turned off.
+The core uses the active character, including switches made on the desktop. After a switch, run `/memories` again
+before deleting anything. Numbers stay fixed until the next list. Repeating `/forget 1` cannot delete entry 2.
+If the core runs with `--no-memory`, the commands report that memory is turned off.
 
 ### Telegram (easiest: no public URL)
 

@@ -794,8 +794,8 @@ async def test_forget_deletes_the_numbered_memory_by_its_id(core):
     assert "1. likes masala chai" in listing  # newest first
     assert first == "Forgotten: likes masala chai\n1 left in that list."
     assert hub.memory.get(chai.id) is None and hub.memory.get(delhi.id) is not None
-    # The number now means the entry that moved up: the same list, renumbered.
-    body = wa_text("/forget 1", "wamid.fg2")
+    # Keep the original displayed numbers.
+    body = wa_text("/forget 2", "wamid.fg2")
     await post_webhook(ch, body, sign(body))
     assert sent_texts(api)[-1] == "Forgotten: lives in Delhi\nThat was the last one in the list."
     assert hub.memory.get(delhi.id) is None
@@ -806,13 +806,13 @@ async def test_forget_needs_the_list_and_a_number_from_it(core):
     kept = remember(hub, "the only memory")
     api = FakeAPI()
     ch = whatsapp(api, url)
-    for i, text in enumerate(("/forget 1", "/memories", "/forget 2", "/forget two", "/forget 0", "/forget #1")):
+    for i, text in enumerate(("/forget 1", "/memories", "/forget 2", "/forget ²", "/forget 0", "/forget #1")):
         body = wa_text(text, f"wamid.fb{i}")
         await post_webhook(ch, body, sign(body))
     no_list, _, too_high, not_a_number, zero, done = sent_texts(api)
     assert no_list == "Run /memories first, then /forget <number> from that list."
-    assert too_high == "Only 1 in that list: pick 1 to 1, or run /memories again."
-    assert not_a_number == "Use /forget <number>: 1 to 1 from the last /memories list."
+    assert too_high == "That number is unavailable. Run /memories again."
+    assert not_a_number == "Use /forget <number> from the last /memories list."
     assert zero == too_high
     assert done.startswith("Forgotten: the only memory")
     assert hub.memory.get(kept.id) is None
@@ -905,7 +905,7 @@ async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(co
     assert "Forgotten: first memory" in ch.sent[-1]
 
 
-async def test_concurrent_forgets_in_one_chat_consume_distinct_selections(core):
+async def test_concurrent_forgets_in_one_chat_preserve_other_selections(core):
     url, _, hub = core
     first = remember(hub, "first memory", when=DAY + 2)
     second = remember(hub, "second memory", when=DAY + 1)
@@ -916,8 +916,8 @@ async def test_concurrent_forgets_in_one_chat_consume_distinct_selections(core):
         relay.handle(ch, "chat", text="/forget 1"),
         relay.handle(ch, "chat", text="/forget 1"),
     )
-    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is None
-    assert sum(message.startswith("Forgotten:") for message in ch.sent) == 2
+    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
+    assert sum(message.startswith("Forgotten:") for message in ch.sent) == 1
 
 
 async def test_memories_explains_core_problems(core):
@@ -958,3 +958,18 @@ async def test_telegram_answers_memories_and_forget(core):
     assert "1. lives in Delhi" in listing["text"]
     assert forgotten["text"].startswith("Forgotten: lives in Delhi")
     assert hub.memory.get(gone.id) is None and hub.memory.get(kept.id) is not None
+
+
+async def test_external_character_switch_blocks_stale_delete_and_scopes_next_list(core):
+    url, _, hub = core
+    old = remember(hub, "original memory")
+    remember(hub, "new character memory", namespace="reze")
+    relay = Relay(CoreClient(url))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await CoreClient(url).select_character("reze", "Reze", "Test character")
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert "active character changed" in ch.sent[-1]
+    assert hub.memory.get(old.id) is not None
+    await relay.handle(ch, "chat", text="/memories")
+    assert "new character memory" in ch.sent[-1] and "original memory" not in ch.sent[-1]

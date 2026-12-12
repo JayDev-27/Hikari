@@ -41,8 +41,7 @@ CREATE TABLE IF NOT EXISTS memories(
   valid_to INTEGER,
   superseded_by TEXT,
   last_accessed INTEGER,
-  access_count INTEGER NOT NULL DEFAULT 0,
-  revision INTEGER NOT NULL DEFAULT 1
+  access_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS memories_ns ON memories(namespace, valid_to, updated_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
@@ -68,7 +67,7 @@ END;
 
 _COLS = (
     "id, namespace, kind, text, confidence, importance, emotion, created_at, updated_at, source_turn_id, "
-    "valid_to, last_accessed, revision"
+    "valid_to, last_accessed"
 )
 # Python's \w misses Indic vowel signs and viramas (Mc/Mn), which would cut "चाय" into "च" and "य": count the Indic
 # script blocks (Devanagari to Sinhala) as word characters too.
@@ -93,7 +92,6 @@ class Memory:
     source_turn_id: str | None = None
     valid_to: int | None = None
     last_accessed: int | None = None
-    revision: int = 1
 
     def to_item(self) -> dict:
         """The protocol MemoryItem (camelCase; optional fields only when set)."""
@@ -104,7 +102,6 @@ class Memory:
             "namespace": self.namespace,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
-            "revision": self.revision,
         }
         for key, value in (
             ("confidence", self.confidence),
@@ -141,9 +138,6 @@ class MemoryStore:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(_SCHEMA)
-            columns = {row["name"] for row in self._db.execute("PRAGMA table_info(memories)")}
-            if "revision" not in columns:  # migrate existing local databases without losing memories
-                self._db.execute("ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
             self._db.execute("PRAGMA journal_mode=WAL")
 
     def close(self) -> None:
@@ -180,10 +174,7 @@ class MemoryStore:
         mid = str(item.get("id") or uuid.uuid4().hex)
         now = now_ms()
         with self._lock, self._db:
-            existing = self._db.execute("SELECT created_at, revision FROM memories WHERE id = ?", (mid,)).fetchone()
-            expected_revision = item.get("expectedRevision")
-            if expected_revision is not None and (not existing or existing["revision"] != expected_revision):
-                raise ValueError("memory changed or was deleted since it was loaded; refresh before saving")
+            existing = self._db.execute("SELECT created_at FROM memories WHERE id = ?", (mid,)).fetchone()
             fields = {
                 "namespace": item.get("namespace") or "",
                 "kind": kind,
@@ -196,9 +187,7 @@ class MemoryStore:
             }
             if existing:
                 sets = ", ".join(f"{k} = ?" for k in fields)
-                self._db.execute(
-                    f"UPDATE memories SET {sets}, revision = revision + 1 WHERE id = ?", [*fields.values(), mid]
-                )
+                self._db.execute(f"UPDATE memories SET {sets} WHERE id = ?", [*fields.values(), mid])
             else:
                 fields["created_at"] = _to_ms(item.get("createdAt")) or now
                 cols = ", ".join(["id", *fields])

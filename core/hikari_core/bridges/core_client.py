@@ -105,16 +105,12 @@ class CoreClient:
             except OSError as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
-    async def query_memories(
-        self, q: str = "", namespace: str | None = None, limit: int = 10, offset: int = 0
-    ) -> tuple[list[dict], int]:
+    async def query_memories(self, q: str = "", limit: int = 10) -> tuple[list[dict], int]:
         """`memory.query` → (the page of MemoryItems, the total). Waits for the `memory.results` whose `replyTo` is
-        this request's `id`. `namespace` is the character id (memory is kept per character), `q` searches."""
-        payload: dict = {"limit": limit, "offset": offset}
+        this request's `id`. The core selects the active character."""
+        payload: dict = {"limit": limit}
         if q:
             payload["q"] = q
-        if namespace:
-            payload["namespace"] = namespace
         results = await self._memory_request("memory.query", payload, expect="memory.results")
         items = results.get("items") if isinstance(results, dict) else None
         return [item for item in items or [] if isinstance(item, dict)], int((results or {}).get("total") or 0)
@@ -144,9 +140,13 @@ class CoreClient:
 
     async def _memory_run(self, frames: list[str], request_id: str, ack_id: str | None) -> dict:
         async with connect(self.url, open_timeout=10) as ws:
-            await ws.send(_env("hello", {"role": "console", "protocolVersion": PROTOCOL_VERSION}))
+            hello = {"role": "console", "protocolVersion": PROTOCOL_VERSION, "capabilities": ["memory.active"]}
+            await ws.send(_env("hello", hello))
             async for raw in ws:
-                if json.loads(raw).get("type") == "hello":
+                msg = json.loads(raw)
+                if msg.get("type") == "hello":
+                    if "memory.active" not in (msg["payload"].get("capabilities") or []):
+                        raise CoreError("Update the core to use character-specific memory commands.")
                     for frame in frames:
                         await ws.send(frame)
                     break

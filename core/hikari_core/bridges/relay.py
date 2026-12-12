@@ -18,7 +18,6 @@ from .voice import VoiceUnavailable, decode_voice, encode_voice
 log = logging.getLogger("hikari.bridge")
 
 VOICE_REPLY_MODES = ("off", "mirror", "always")  # mirror: a voice note gets a voice note back (plus the text)
-DEFAULT_CHARACTER = "hikari"  # the core's default character id (server.Character), and so its default memory namespace
 MEMORIES_LIMIT = 10  # /memories shows at most this many, and /forget only reaches what it showed
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -98,10 +97,9 @@ class Relay:
         self.packs = packs
         self.chat_voice: dict[tuple[str, str], str] = {}  # /voice per chat, overriding voice_replies
         self.persona: str | None = None  # the character this bridge last selected (None: whatever the core has)
-        self.character_id = DEFAULT_CHARACTER  # whose memories /memories reads; /persona moves it
         # The last /memories list per chat: (memory id, shown text) in the order shown. Kept per platform and chat, so
         # one chat can't delete what another chat picked, and /forget reaches the id, never the number.
-        self.memory_picks: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self.memory_picks: dict[tuple[str, str], dict[int, tuple[str, str]]] = {}
         # Serialize list presentation, deletion, and persona changes across concurrent WhatsApp callbacks.
         self._memory_lock = asyncio.Lock()
 
@@ -192,16 +190,14 @@ class Relay:
                         self.memory_picks[(channel.name, chat)] = pending_picks
             case "forget":
                 async with self._memory_lock:
-                    message, deleted_id = await self._forget(channel, chat, arg)
+                    message, deleted_number = await self._forget(channel, chat, arg)
                     for part in split_message(message, channel.max_len):
                         await channel.send_text(chat, part)
                     # Consume only after the confirmation was delivered. If sending fails, retrying
                     # the same number still targets the same ID rather than the next memory.
-                    if deleted_id is not None:
+                    if deleted_number is not None:
                         key = (channel.name, chat)
-                        self.memory_picks[key] = [
-                            pick for pick in self.memory_picks.get(key, []) if pick[0] != deleted_id
-                        ]
+                        del self.memory_picks[key][deleted_number]
                         if not self.memory_picks[key]:
                             self.memory_picks.pop(key, None)
             case _:
@@ -237,28 +233,27 @@ class Relay:
             log.warning("persona: %s", e)
             return "(Hikari isn't answering right now. Is the core running on the Mac? `pnpm core`)"
         self.persona = pack.display_name
-        self.character_id = pack.id  # memory is namespaced by character id
         self.memory_picks.clear()  # the list a chat may /forget from belonged to the previous character
         return f"Switched to {pack.display_name}."
 
-    async def _memories(self, channel: Channel, chat: str, arg: str) -> tuple[str, list[tuple[str, str]] | None]:
+    async def _memories(self, channel: Channel, chat: str, arg: str) -> tuple[str, dict[int, tuple[str, str]] | None]:
         """`/memories [words]`: the current character's memories, newest first or best match first, numbered."""
         search = arg.strip()
         try:
-            items, total = await self.core.query_memories(search, namespace=self.character_id, limit=MEMORIES_LIMIT)
+            items, total = await self.core.query_memories(search, limit=MEMORIES_LIMIT)
         except CoreError as e:
             log.warning("[%s] memories: %s", channel.name, e)
             return self._memory_note(e), None
         if not items:
             if search:
-                return f"No memories match {search!r}.", []
-            return "Nothing remembered for this character yet. She saves things as you talk.", []
+                return f"No memories match {search!r}.", {}
+            return "Nothing remembered for this character yet. She saves things as you talk.", {}
         header = f"Memories matching {search!r} ({total}):" if search else f"Memories ({total}):"
-        picks: list[tuple[str, str]] = []
+        picks: dict[int, tuple[str, str]] = {}
         lines = [header]
         for number, item in enumerate(items, 1):
             text = str(item.get("text") or "").strip()
-            picks.append((str(item.get("id") or ""), text))
+            picks[number] = (item["id"], text)
             meta = ", ".join(part for part in (str(item.get("kind") or ""), short_date(item.get("updatedAt"))) if part)
             lines.append(f"{number}. {text}" + (f" — {meta}" if meta else ""))
         if total > len(picks):
@@ -266,19 +261,19 @@ class Relay:
         lines.append("Delete one with /forget <number>.")
         return "\n".join(lines), picks
 
-    async def _forget(self, channel: Channel, chat: str, arg: str) -> tuple[str, str | None]:
+    async def _forget(self, channel: Channel, chat: str, arg: str) -> tuple[str, int | None]:
         """`/forget <number>`: deletes that entry of this chat's last /memories list, by its memory id."""
         key = (channel.name, chat)
         picks = self.memory_picks.get(key)
         if not picks:
             return "Run /memories first, then /forget <number> from that list.", None
         number = arg.strip().lstrip("#")
-        if not number.isdigit():
-            return f"Use /forget <number>: 1 to {len(picks)} from the last /memories list.", None
+        if not number.isdecimal() or len(number) > 2:
+            return "Use /forget <number> from the last /memories list.", None
         index = int(number)
-        if not 1 <= index <= len(picks):
-            return f"Only {len(picks)} in that list: pick 1 to {len(picks)}, or run /memories again.", None
-        memory_id, text = picks[index - 1]
+        if index not in picks:
+            return "That number is unavailable. Run /memories again.", None
+        memory_id, text = picks[index]
         try:
             await self.core.delete_memories([memory_id])
         except CoreError as e:
@@ -286,10 +281,8 @@ class Relay:
             return self._memory_note(e), None  # keep the list, so the owner can retry the same number
         forgotten = f"Forgotten: {text}" if text else "Forgotten."
         remaining = len(picks) - 1
-        suffix = (
-            f"\n{remaining} left in that list." if remaining else "\nThat was the last one in the list."
-        )
-        return forgotten + suffix, memory_id
+        suffix = f"\n{remaining} left in that list." if remaining else "\nThat was the last one in the list."
+        return forgotten + suffix, index
 
     @staticmethod
     def _memory_note(error: CoreError) -> str:

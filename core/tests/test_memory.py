@@ -40,26 +40,6 @@ def test_upsert_query_edit_delete(store):
     assert store.query(q="Sharma") == ([], 0) and store.query()[1] == 2  # all namespaces
 
 
-def test_upsert_rejects_a_stale_revision(store):
-    original = store.add("mao", "fact", "The user lives in Delhi.")
-    revision = original.revision
-    updated = store.upsert({**original.to_item(), "text": "The user moved to Pune."})
-    assert updated.revision == revision + 1
-    with pytest.raises(ValueError, match="changed or was deleted"):
-        store.upsert({"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": revision})
-    assert store.get(original.id).text == "The user moved to Pune."
-
-
-def test_upsert_cannot_resurrect_a_memory_deleted_after_it_was_loaded(store):
-    original = store.add("mao", "fact", "The user has a cat.")
-    store.delete([original.id])
-    with pytest.raises(ValueError, match="changed or was deleted"):
-        store.upsert(
-            {"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": original.revision}
-        )
-    assert store.get(original.id) is None
-
-
 def test_upsert_rejects_bad_items(store):
     with pytest.raises(ValueError):
         store.upsert({"kind": "fact", "text": "  "})
@@ -96,24 +76,6 @@ def test_query_paging_and_kind(store):
     page, total = store.query(q="tea", namespace="mao", limit=2, offset=2)
     assert total == 5 and len(page) == 2
     assert store.query(kind="self", namespace="mao")[1] == 3
-
-
-def test_existing_memory_database_migrates_revision_column(tmp_path):
-    path = tmp_path / "legacy.sqlite3"
-    first = MemoryStore(path)
-    original = first.add("mao", "fact", "The user likes tea.")
-    first.close()
-    import sqlite3
-
-    db = sqlite3.connect(path)
-    db.execute("ALTER TABLE memories DROP COLUMN revision")
-    db.close()
-    migrated = MemoryStore(path)
-    try:
-        loaded = migrated.get(original.id)
-        assert loaded is not None and loaded.revision == 1
-    finally:
-        migrated.close()
 
 
 def test_store_persists_to_a_file(tmp_path):
@@ -261,13 +223,7 @@ def test_memories_window_round_trip(assert_valid):
         ws.send_json(env("memory.query", {"namespace": "mao", "limit": 40, "offset": 0}, id="q1"))
         r1 = ws.receive_json()
         item = r1["payload"]["items"][0]
-        ws.send_json(
-            env(
-                "memory.upsert",
-                {**item, "text": "The user's name is Riya Sharma.", "expectedRevision": item["revision"]},
-                id="u1",
-            )
-        )
+        ws.send_json(env("memory.upsert", {**item, "text": "The user's name is Riya Sharma."}, id="u1"))
         ws.send_json(env("memory.query", {"q": "Sharma"}, id="q2"))
         r2 = ws.receive_json()
         ws.send_json(env("memory.delete", {"ids": [item["id"]]}, id="d1"))
@@ -277,25 +233,6 @@ def test_memories_window_round_trip(assert_valid):
     assert r2["replyTo"] == "q2" and r2["payload"]["items"][0]["text"] == "The user's name is Riya Sharma."
     assert r3["replyTo"] == "q3" and r3["payload"] == {"items": [], "total": 0}
     assert_valid([r1, r2, r3])
-
-
-def test_remote_memory_edit_requires_a_revision_token():
-    client, _, hub = make()
-    original = hub.memory.add("mao", "fact", "The user lives in Delhi.")
-    with client, client.websocket_connect("/ws") as ws:
-        hello(ws)
-        ws.send_json(
-            env(
-                "memory.upsert",
-                {"id": original.id, "kind": "fact", "text": "Stale edit", "namespace": "mao"},
-                id="stale",
-            )
-        )
-        response = ws.receive_json()
-        assert response["type"] == "error" and response["replyTo"] == "stale"
-        assert response["payload"]["code"] == "memory.upsert_failed"
-        assert "expectedRevision" in response["payload"]["message"]
-        assert hub.memory.get(original.id).text == "The user lives in Delhi."
 
 
 def test_memory_failures_are_reported_for_rollback():
