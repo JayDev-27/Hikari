@@ -275,6 +275,10 @@ class Hub:
                     client, "memory.results", {"items": [m.to_item() for m in items], "total": total}, reply_to=msg_id
                 )
             elif type_ == "memory.upsert":
+                # An edit must prove which version the desktop originally loaded. Without this, an old
+                # client could recreate a phone-deleted memory or overwrite a newer desktop edit.
+                if self.memory.get(p.id) is not None and p.expectedRevision is None:
+                    raise ValueError("memory edit requires expectedRevision; refresh before saving")
                 self.memory.upsert(p.model_dump(exclude_none=True))
             else:
                 self.memory.delete(list(p.ids))
