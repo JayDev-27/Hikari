@@ -3,7 +3,7 @@
   "$id": "https://hikari.local/protocol/0.2.0",
   "title": "HikariProtocol",
   "description": "Hikari UI <-> core wire protocol. Every frame is an Envelope (JSON text frame over WebSocket ws://127.0.0.1:<port>/ws). Bump protocolVersion on any change; minor = additive, major = breaking.",
-  "x-protocolVersion": "0.2.0",
+  "x-protocolVersion": "0.3.0",
   "$ref": "#/$defs/Envelope",
   "$defs": {
     "Envelope": {
@@ -18,7 +18,7 @@
         "v": {
           "type": "string",
           "description": "protocolVersion of the sender, semver",
-          "const": "0.2.0"
+          "const": "0.3.0"
         },
         "type": {
           "$ref": "#/$defs/MessageType"
@@ -506,6 +506,16 @@
         },
         "sourceTurnId": {
           "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Monotonic version used for optimistic concurrency on edits"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The revision the editor originally loaded; reject if the memory changed or was deleted"
         }
       }
     },
