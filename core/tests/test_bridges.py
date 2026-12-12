@@ -705,11 +705,14 @@ class FakeChannel:
 
     name = "fake"
 
-    def __init__(self, max_len: int = 4096) -> None:
+    def __init__(self, max_len: int = 4096, fail_on_send: int | None = None) -> None:
         self.max_len = max_len
         self.sent: list[str] = []
+        self.fail_on_send = fail_on_send
 
     async def send_text(self, chat: str, text: str) -> None:
+        if self.fail_on_send == len(self.sent) + 1:
+            raise RuntimeError("simulated channel delivery failure")
         self.sent.append(text)
 
     async def send_voice(self, chat: str, ogg: bytes) -> None:
@@ -859,6 +862,61 @@ async def test_memories_follow_the_character_this_bridge_selected(core, tmp_path
     assert "masala chai" in hikari_list and "hates the bomb" not in hikari_list
     assert switched == "Switched to Reze."
     assert "hates the bomb" in reze_list and "masala chai" not in reze_list
+
+
+async def test_empty_memory_search_invalidates_the_previous_selection(core):
+    url, _, hub = core
+    item = remember(hub, "likes masala chai")
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await relay.handle(ch, "chat", text="/memories no-such-memory")
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(item.id) is not None
+    assert "Run /memories first" in ch.sent[-1]
+
+
+async def test_partial_memory_list_delivery_never_publishes_numbered_picks(core):
+    url, _, hub = core
+    remember(hub, "first memory " + "long text " * 8, when=DAY + 2)
+    remember(hub, "second memory " + "long text " * 8, when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel(max_len=45, fail_on_send=2)
+    await relay.handle(ch, "chat", text="/memories")
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert len(ch.sent) == 1
+    assert "Run /memories first" in ch.sent[-1]
+
+
+async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(core):
+    url, _, hub = core
+    first = remember(hub, "first memory", when=DAY + 2)
+    second = remember(hub, "second memory", when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel(fail_on_send=1)
+    await relay.handle(ch, "chat", text="/memories")
+    ch.fail_on_send = 3  # list was sent; the next /forget confirmation fails once
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
+    ch.fail_on_send = None
+    await relay.handle(ch, "chat", text="/forget 1")
+    assert hub.memory.get(second.id) is None
+    assert "Forgotten: first memory" in ch.sent[-1]
+
+
+async def test_concurrent_forgets_in_one_chat_consume_distinct_selections(core):
+    url, _, hub = core
+    first = remember(hub, "first memory", when=DAY + 2)
+    second = remember(hub, "second memory", when=DAY + 1)
+    relay = Relay(CoreClient(url, timeout_s=20))
+    ch = FakeChannel()
+    await relay.handle(ch, "chat", text="/memories")
+    await asyncio.gather(
+        relay.handle(ch, "chat", text="/forget 1"),
+        relay.handle(ch, "chat", text="/forget 1"),
+    )
+    assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is None
+    assert sum(message.startswith("Forgotten:") for message in ch.sent) == 2
 
 
 async def test_memories_explains_core_problems(core):
