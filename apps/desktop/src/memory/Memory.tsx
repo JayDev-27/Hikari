@@ -161,7 +161,7 @@ export function Memory() {
     setEditing(null);
     const next = editedItem(item, draft, wallClock());
     if (!next.text || next.text === item.text.trim()) return;
-    runOp({ opId: ++opIds.current, seq: ++seq.current, kind: "edit", item: next, prev: item }, send("memory.upsert", next), "Couldn't save your edit, so it was put back.");
+    runOp({ opId: ++opIds.current, seq: ++seq.current, kind: "edit", item: next, prev: item }, send("memory.upsert", { ...next, expectedRevision: item.revision }), "Couldn't save your edit, so it was put back.");
   };
 
   const forget = (ids: string[]) => {
