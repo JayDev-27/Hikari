@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hikari.local/protocol/0.2.0",
+  "$id": "https://hikari.local/protocol/0.3.0",
   "title": "HikariProtocol",
   "description": "Hikari UI <-> core wire protocol. Every frame is an Envelope (JSON text frame over WebSocket ws://127.0.0.1:<port>/ws). Bump protocolVersion on any change; minor = additive, major = breaking.",
   "x-protocolVersion": "0.3.0",
