@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -24,6 +25,7 @@ log = logging.getLogger("hikari.bridge")
 
 DEFAULT_CORE_URL = "ws://127.0.0.1:8765/ws"
 TURN_TIMEOUT_S = 180.0
+MEMORY_TIMEOUT_S = 15.0  # the core answers memory requests inline (SQLite takes milliseconds)
 AUDIO_CHUNK_S = 1.0  # voice notes are streamed to the core as push-to-talk audio in 1 s pieces
 STT_RATE = 16000
 
@@ -42,8 +44,11 @@ class Reply:
     error: str | None = None
 
 
-def _env(type_: str, payload: dict) -> str:
-    return json.dumps({"v": PROTOCOL_VERSION, "type": type_, "ts": time.time() * 1000, "payload": payload})
+def _env(type_: str, payload: dict, msg_id: str | None = None) -> str:
+    envelope = {"v": PROTOCOL_VERSION, "type": type_, "ts": time.time() * 1000, "payload": payload}
+    if msg_id is not None:
+        envelope["id"] = msg_id  # the core echoes it as `replyTo`, like the desktop app does
+    return json.dumps(envelope)
 
 
 class CoreClient:
@@ -99,6 +104,65 @@ class CoreClient:
                 raise CoreError("the core didn't answer within 10 s") from e
             except OSError as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
+
+    async def query_memories(
+        self, q: str = "", namespace: str | None = None, limit: int = 10, offset: int = 0
+    ) -> tuple[list[dict], int]:
+        """`memory.query` → (the page of MemoryItems, the total). Waits for the `memory.results` whose `replyTo` is
+        this request's `id`. `namespace` is the character id (memory is kept per character), `q` searches."""
+        payload: dict = {"limit": limit, "offset": offset}
+        if q:
+            payload["q"] = q
+        if namespace:
+            payload["namespace"] = namespace
+        results = await self._memory_request("memory.query", payload, expect="memory.results")
+        items = results.get("items") if isinstance(results, dict) else None
+        return [item for item in items or [] if isinstance(item, dict)], int((results or {}).get("total") or 0)
+
+    async def delete_memories(self, ids: list[str]) -> None:
+        """`memory.delete`. The core answers nothing on success, so a `memory.query` follows it and its reply is the
+        acknowledgement: the core handles one message at a time per connection, so the query is only answered after
+        the delete has run, and a `memory.delete_failed` error arrives before that reply."""
+        if not ids:
+            return
+        await self._memory_request("memory.delete", {"ids": list(ids)}, expect=None)
+
+    async def _memory_request(self, type_: str, payload: dict, expect: str | None) -> dict:
+        request_id = uuid.uuid4().hex
+        frames = [_env(type_, payload, request_id)]
+        ack_id = None
+        if expect is None:  # no reply means success: ask a question after it to hear that the delete ran
+            ack_id = uuid.uuid4().hex
+            frames.append(_env("memory.query", {"limit": 1}, ack_id))
+        async with self._lock:  # not in the middle of a turn
+            try:
+                return await asyncio.wait_for(self._memory_run(frames, request_id, ack_id), MEMORY_TIMEOUT_S)
+            except TimeoutError as e:
+                raise CoreError(f"the core didn't answer the memory request within {MEMORY_TIMEOUT_S:.0f} s") from e
+            except OSError as e:
+                raise CoreError(f"can't reach the core at {self.url}: {e}") from e
+
+    async def _memory_run(self, frames: list[str], request_id: str, ack_id: str | None) -> dict:
+        async with connect(self.url, open_timeout=10) as ws:
+            await ws.send(_env("hello", {"role": "console", "protocolVersion": PROTOCOL_VERSION}))
+            async for raw in ws:
+                if json.loads(raw).get("type") == "hello":
+                    for frame in frames:
+                        await ws.send(frame)
+                    break
+            else:
+                raise CoreError("the core closed the connection before hello")
+            wanted = ack_id or request_id
+            async for raw in ws:
+                msg = json.loads(raw)
+                type_, payload = msg.get("type"), msg.get("payload") or {}
+                if type_ == "error":
+                    raise CoreError(f"{payload.get('code')}: {payload.get('message')}")
+                if ack_id is None and msg.get("replyTo") == wanted and type_ == "memory.results":
+                    return payload
+                if ack_id is not None and msg.get("replyTo") == wanted:
+                    return {}  # the delete ran; a memory.delete_failed would have arrived first
+            raise CoreError("the core closed the connection before answering the memory request")
 
     async def _hello_only(self, after: list[str] | None = None) -> list[str]:
         async with connect(self.url, open_timeout=10) as ws:

@@ -214,9 +214,16 @@ Good to know:
 | `/status` | whether the core answers, the character the bridge last picked, this chat's voice replies |
 | `/persona` · `/persona <id or name>` | lists the character packs in `characters/` · switches to one (`character.select`; it switches the desktop app's character too, since the core has one active character) |
 | `/voice on` · `off` · `mirror` | voice notes back always, never, or only for a voice note (per chat; the default is `--voice-replies`) |
+| `/memories` · `/memories <words>` | what she remembers about the current character, newest first (or the best matches for the words), numbered, at most 10; long lists arrive as several messages |
+| `/forget <number>` | deletes that entry of this chat's last `/memories` list (`memory.delete`), by the memory's id. The list is kept per platform and chat, so one chat can't forget what another chat listed |
 
 Any other `/text` goes to her as a normal message. Switching the LLM from the phone isn't supported: the core picks its
 provider at start-up (`--llm-provider`) and the protocol has no message to change it.
+
+`/memories` reads the character this bridge last selected with `/persona`, or the core's default character (`hikari`)
+when nothing was selected here. The protocol has no message that asks the core which character is active, so a switch
+made in the desktop app only shows up after `/persona <id>` from the phone. `/memories` answers even when the core runs
+with `--no-memory`: it then says memory is turned off.
 
 ### Telegram (easiest: no public URL)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Protocol
@@ -16,6 +17,17 @@ from .voice import VoiceUnavailable, decode_voice, encode_voice
 log = logging.getLogger("hikari.bridge")
 
 VOICE_REPLY_MODES = ("off", "mirror", "always")  # mirror: a voice note gets a voice note back (plus the text)
+DEFAULT_CHARACTER = "hikari"  # the core's default character id (server.Character), and so its default memory namespace
+MEMORIES_LIMIT = 10  # /memories shows at most this many, and /forget only reaches what it showed
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def short_date(ms: object) -> str:
+    """A memory's `updatedAt` in ms as '2 Dec'; empty when the item carries no usable timestamp."""
+    if not isinstance(ms, (int, float)) or ms <= 0:
+        return ""
+    t = time.gmtime(ms / 1000)
+    return f"{t.tm_mday} {MONTHS[t.tm_mon - 1]}"
 
 
 class Channel(Protocol):
@@ -85,6 +97,10 @@ class Relay:
         self.packs = packs
         self.chat_voice: dict[tuple[str, str], str] = {}  # /voice per chat, overriding voice_replies
         self.persona: str | None = None  # the character this bridge last selected (None: whatever the core has)
+        self.character_id = DEFAULT_CHARACTER  # whose memories /memories reads; /persona moves it
+        # The last /memories list per chat: (memory id, shown text) in the order shown. Kept per platform and chat, so
+        # one chat can't delete what another chat picked, and /forget reaches the id, never the number.
+        self.memory_picks: dict[tuple[str, str], list[tuple[str, str]]] = {}
 
     def voice_mode(self, channel: Channel, chat: str) -> str:
         return self.chat_voice.get((channel.name, chat), self.voice_replies)
@@ -160,6 +176,12 @@ class Relay:
                     await channel.send_text(chat, f"Voice replies: {mode}.")
             case "persona" | "character":
                 await channel.send_text(chat, await self._persona(arg))
+            case "memories":
+                # The list can be longer than one message allows.
+                for part in split_message(await self._memories(channel, chat, arg), channel.max_len):
+                    await channel.send_text(chat, part)
+            case "forget":
+                await channel.send_text(chat, await self._forget(channel, chat, arg))
             case _:
                 return False
         return True
@@ -193,4 +215,61 @@ class Relay:
             log.warning("persona: %s", e)
             return "(Hikari isn't answering right now. Is the core running on the Mac? `pnpm core`)"
         self.persona = pack.display_name
+        self.character_id = pack.id  # memory is namespaced by character id
+        self.memory_picks.clear()  # the list a chat may /forget from belonged to the previous character
         return f"Switched to {pack.display_name}."
+
+    async def _memories(self, channel: Channel, chat: str, arg: str) -> str:
+        """`/memories [words]`: the current character's memories, newest first or best match first, numbered."""
+        search = arg.strip()
+        try:
+            items, total = await self.core.query_memories(search, namespace=self.character_id, limit=MEMORIES_LIMIT)
+        except CoreError as e:
+            log.warning("[%s] memories: %s", channel.name, e)
+            return self._memory_note(e)
+        if not items:
+            if search:
+                return f"No memories match {search!r}."
+            return "Nothing remembered for this character yet. She saves things as you talk."
+        header = f"Memories matching {search!r} ({total}):" if search else f"Memories ({total}):"
+        picks: list[tuple[str, str]] = []
+        lines = [header]
+        for number, item in enumerate(items, 1):
+            text = str(item.get("text") or "").strip()
+            picks.append((str(item.get("id") or ""), text))
+            meta = ", ".join(part for part in (str(item.get("kind") or ""), short_date(item.get("updatedAt"))) if part)
+            lines.append(f"{number}. {text}" + (f" — {meta}" if meta else ""))
+        self.memory_picks[(channel.name, chat)] = picks
+        if total > len(picks):
+            lines.append(f"Showing {len(picks)} of {total}. Search with /memories <words>.")
+        lines.append("Delete one with /forget <number>.")
+        return "\n".join(lines)
+
+    async def _forget(self, channel: Channel, chat: str, arg: str) -> str:
+        """`/forget <number>`: deletes that entry of this chat's last /memories list, by its memory id."""
+        key = (channel.name, chat)
+        picks = self.memory_picks.get(key)
+        if not picks:
+            return "Run /memories first, then /forget <number> from that list."
+        number = arg.strip().lstrip("#")
+        if not number.isdigit():
+            return f"Use /forget <number>: 1 to {len(picks)} from the last /memories list."
+        index = int(number)
+        if not 1 <= index <= len(picks):
+            return f"Only {len(picks)} in that list: pick 1 to {len(picks)}, or run /memories again."
+        memory_id, text = picks[index - 1]
+        try:
+            await self.core.delete_memories([memory_id])
+        except CoreError as e:
+            log.warning("[%s] forget: %s", channel.name, e)
+            return self._memory_note(e)  # keep the list, so the owner can retry the same number
+        picks.pop(index - 1)
+        if not picks:
+            self.memory_picks.pop(key, None)
+        forgotten = f"Forgotten: {text}" if text else "Forgotten."
+        return forgotten + (f"\n{len(picks)} left in that list." if picks else "\nThat was the last one in the list.")
+
+    @staticmethod
+    def _memory_note(error: CoreError) -> str:
+        """A short note for the owner (only allowlisted chats get here, so it may say what broke)."""
+        return f"(I couldn't reach her memories on the Mac: {error})"
