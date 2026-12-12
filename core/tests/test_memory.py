@@ -275,6 +275,25 @@ def test_memories_window_round_trip(assert_valid):
     assert_valid([r1, r2, r3])
 
 
+def test_remote_memory_edit_requires_a_revision_token():
+    client, _, hub = make()
+    original = hub.memory.add("mao", "fact", "The user lives in Delhi.")
+    with client, client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(
+            env(
+                "memory.upsert",
+                {"id": original.id, "kind": "fact", "text": "Stale edit", "namespace": "mao"},
+                id="stale",
+            )
+        )
+        response = ws.receive_json()
+    assert response["type"] == "error" and response["replyTo"] == "stale"
+    assert response["payload"]["code"] == "memory.upsert_failed"
+    assert "expectedRevision" in response["payload"]["message"]
+    assert hub.memory.get(original.id).text == "The user lives in Delhi."
+
+
 def test_memory_failures_are_reported_for_rollback():
     client, _, _ = make(memory=False)
     with client, client.websocket_connect("/ws") as ws:
