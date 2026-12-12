@@ -167,8 +167,8 @@ class MemoryItem(BaseModel):
     createdAt: float | None = None
     updatedAt: float | None = None
     sourceTurnId: str | None = None
-    revision: int | None = None
-    expectedRevision: int | None = None
+    revision: conint(ge=1) | None = None
+    expectedRevision: conint(ge=1) | None = None
 
 
 class MemoryResults(BaseModel):
