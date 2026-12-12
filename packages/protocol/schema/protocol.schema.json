@@ -509,13 +509,11 @@
         },
         "revision": {
           "type": "integer",
-          "minimum": 1,
-          "description": "Monotonic version used for optimistic concurrency on edits"
+          "minimum": 1
         },
         "expectedRevision": {
           "type": "integer",
-          "minimum": 1,
-          "description": "The revision the editor originally loaded; reject if the memory changed or was deleted"
+          "minimum": 1
         }
       }
     },
