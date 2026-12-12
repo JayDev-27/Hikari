@@ -283,10 +283,10 @@ class Relay:
             await self.core.delete_memories([memory_id])
         except CoreError as e:
             log.warning("[%s] forget: %s", channel.name, e)
-            return self._memory_note(e) , None # keep the list, so the owner can retry the same number
+            return self._memory_note(e), None  # keep the list, so the owner can retry the same number
         forgotten = f"Forgotten: {text}" if text else "Forgotten."
         remaining = len(picks) - 1
-        return forgotten + (f"\\n{remaining} left in that list." if remaining else "\\nThat was the last one in the list."), memory_id
+        return forgotten + (f"\n{remaining} left in that list." if remaining else "\nThat was the last one in the list."), memory_id
 
     @staticmethod
     def _memory_note(error: CoreError) -> str:
