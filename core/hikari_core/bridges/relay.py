@@ -192,9 +192,18 @@ class Relay:
                         self.memory_picks[(channel.name, chat)] = pending_picks
             case "forget":
                 async with self._memory_lock:
-                    message = await self._forget(channel, chat, arg)
+                    message, deleted_id = await self._forget(channel, chat, arg)
                     for part in split_message(message, channel.max_len):
                         await channel.send_text(chat, part)
+                    # Consume only after the confirmation was delivered. If sending fails, retrying
+                    # the same number still targets the same ID rather than the next memory.
+                    if deleted_id is not None:
+                        key = (channel.name, chat)
+                        self.memory_picks[key] = [
+                            pick for pick in self.memory_picks.get(key, []) if pick[0] != deleted_id
+                        ]
+                        if not self.memory_picks[key]:
+                            self.memory_picks.pop(key, None)
             case _:
                 return False
         return True
@@ -257,32 +266,27 @@ class Relay:
         lines.append("Delete one with /forget <number>.")
         return "\n".join(lines), picks
 
-    async def _forget(self, channel: Channel, chat: str, arg: str) -> str:
+    async def _forget(self, channel: Channel, chat: str, arg: str) -> tuple[str, str | None]:
         """`/forget <number>`: deletes that entry of this chat's last /memories list, by its memory id."""
         key = (channel.name, chat)
         picks = self.memory_picks.get(key)
         if not picks:
-            return "Run /memories first, then /forget <number> from that list."
+            return "Run /memories first, then /forget <number> from that list.", None
         number = arg.strip().lstrip("#")
         if not number.isdigit():
-            return f"Use /forget <number>: 1 to {len(picks)} from the last /memories list."
+            return f"Use /forget <number>: 1 to {len(picks)} from the last /memories list.", None
         index = int(number)
         if not 1 <= index <= len(picks):
-            return f"Only {len(picks)} in that list: pick 1 to {len(picks)}, or run /memories again."
+            return f"Only {len(picks)} in that list: pick 1 to {len(picks)}, or run /memories again.", None
         memory_id, text = picks[index - 1]
         try:
             await self.core.delete_memories([memory_id])
         except CoreError as e:
             log.warning("[%s] forget: %s", channel.name, e)
-            return self._memory_note(e)  # keep the list, so the owner can retry the same number
-        # Consume the selected memory by stable ID, not its potentially stale list position.
-        current = self.memory_picks.get(key, [])
-        self.memory_picks[key] = [pick for pick in current if pick[0] != memory_id]
-        picks = self.memory_picks[key]
-        if not picks:
-            self.memory_picks.pop(key, None)
+            return self._memory_note(e) , None # keep the list, so the owner can retry the same number
         forgotten = f"Forgotten: {text}" if text else "Forgotten."
-        return forgotten + (f"\n{len(picks)} left in that list." if picks else "\nThat was the last one in the list.")
+        remaining = len(picks) - 1
+        return forgotten + (f"\\n{remaining} left in that list." if remaining else "\\nThat was the last one in the list."), memory_id
 
     @staticmethod
     def _memory_note(error: CoreError) -> str:
