@@ -100,6 +100,24 @@ def test_query_paging_and_kind(store):
     assert store.query(kind="self", namespace="mao")[1] == 3
 
 
+def test_existing_memory_database_migrates_revision_column(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    first = MemoryStore(path)
+    original = first.add("mao", "fact", "The user likes tea.")
+    first.close()
+    import sqlite3
+
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE memories DROP COLUMN revision")
+    db.close()
+    migrated = MemoryStore(path)
+    try:
+        loaded = migrated.get(original.id)
+        assert loaded is not None and loaded.revision == 1
+    finally:
+        migrated.close()
+
+
 def test_store_persists_to_a_file(tmp_path):
     path = tmp_path / "sub" / "memory.sqlite3"
     s = MemoryStore(path)
