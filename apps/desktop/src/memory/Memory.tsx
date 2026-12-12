@@ -69,6 +69,7 @@ export function Memory() {
   const opIds = useRef(0);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<string | null>(null);
+  const editingSnapshot = useRef<MemoryItem | null>(null);
   const [confirm, setConfirm] = useState<string[] | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const listEl = useRef<HTMLDivElement>(null);
@@ -159,9 +160,11 @@ export function Memory() {
 
   const saveEdit = (item: MemoryItem, draft: string) => {
     setEditing(null);
+    const base = editingSnapshot.current && editingSnapshot.current.id === item.id ? editingSnapshot.current : item;
+    editingSnapshot.current = null;
     const next = editedItem(item, draft, wallClock());
     if (!next.text || next.text === item.text.trim()) return;
-    runOp({ opId: ++opIds.current, seq: ++seq.current, kind: "edit", item: next, prev: item }, send("memory.upsert", { ...next, expectedRevision: item.revision }), "Couldn't save your edit, so it was put back.");
+    runOp({ opId: ++opIds.current, seq: ++seq.current, kind: "edit", item: next, prev: item }, send("memory.upsert", { ...next, expectedRevision: base.revision }), "Couldn't save your edit, so it was put back.");
   };
 
   const forget = (ids: string[]) => {
@@ -251,8 +254,8 @@ export function Memory() {
               pending={isPending(state, it.id)}
               editing={editing === it.id}
               onToggle={() => toggle(it.id)}
-              onEdit={() => setEditing(it.id)}
-              onCancel={() => setEditing(null)}
+              onEdit={() => { editingSnapshot.current = it; setEditing(it.id); }}
+              onCancel={() => { editingSnapshot.current = null; setEditing(null); }}
               onSave={(t) => saveEdit(it, t)}
               onDelete={() => setConfirm([it.id])}
             />
