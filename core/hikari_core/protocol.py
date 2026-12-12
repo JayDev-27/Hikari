@@ -305,7 +305,7 @@ class Envelope(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    v: Literal["0.2.0"] = Field(
+    v: Literal["0.3.0"] = Field(
         ..., description="protocolVersion of the sender, semver"
     )
     type: MessageType

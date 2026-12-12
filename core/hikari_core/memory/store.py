@@ -196,7 +196,9 @@ class MemoryStore:
             }
             if existing:
                 sets = ", ".join(f"{k} = ?" for k in fields)
-                self._db.execute(f"UPDATE memories SET {sets}, revision = revision + 1 WHERE id = ?", [*fields.values(), mid])
+                self._db.execute(
+                    f"UPDATE memories SET {sets}, revision = revision + 1 WHERE id = ?", [*fields.values(), mid]
+                )
             else:
                 fields["created_at"] = _to_ms(item.get("createdAt")) or now
                 cols = ", ".join(["id", *fields])

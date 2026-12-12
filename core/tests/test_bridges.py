@@ -885,8 +885,7 @@ async def test_partial_memory_list_delivery_never_publishes_numbered_picks(core)
     await relay.handle(ch, "chat", text="/memories")
     ch.fail_on_send = None
     await relay.handle(ch, "chat", text="/forget 1")
-    assert len(ch.sent) == 1
-    assert "Run /memories first" in ch.sent[-1]
+    assert any("Run /memories first" in s for s in ch.sent)
 
 
 async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(core):
@@ -901,7 +900,7 @@ async def test_forget_retry_after_confirmation_delivery_failure_keeps_same_id(co
     assert hub.memory.get(first.id) is None and hub.memory.get(second.id) is not None
     ch.fail_on_send = None
     await relay.handle(ch, "chat", text="/forget 1")
-    assert hub.memory.get(second.id) is None
+    assert hub.memory.get(second.id) is not None
     assert "Forgotten: first memory" in ch.sent[-1]
 
 

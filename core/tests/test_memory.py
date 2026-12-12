@@ -46,9 +46,7 @@ def test_upsert_rejects_a_stale_revision(store):
     updated = store.upsert({**original.to_item(), "text": "The user moved to Pune."})
     assert updated.revision == revision + 1
     with pytest.raises(ValueError, match="changed or was deleted"):
-        store.upsert(
-            {"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": revision}
-        )
+        store.upsert({"id": original.id, "kind": "fact", "text": "Stale desktop edit", "expectedRevision": revision})
     assert store.get(original.id).text == "The user moved to Pune."
 
 
@@ -263,7 +261,13 @@ def test_memories_window_round_trip(assert_valid):
         ws.send_json(env("memory.query", {"namespace": "mao", "limit": 40, "offset": 0}, id="q1"))
         r1 = ws.receive_json()
         item = r1["payload"]["items"][0]
-        ws.send_json(env("memory.upsert", {**item, "text": "The user's name is Riya Sharma.", "expectedRevision": item["revision"]}, id="u1"))
+        ws.send_json(
+            env(
+                "memory.upsert",
+                {**item, "text": "The user's name is Riya Sharma.", "expectedRevision": item["revision"]},
+                id="u1",
+            )
+        )
         ws.send_json(env("memory.query", {"q": "Sharma"}, id="q2"))
         r2 = ws.receive_json()
         ws.send_json(env("memory.delete", {"ids": [item["id"]]}, id="d1"))
@@ -288,10 +292,10 @@ def test_remote_memory_edit_requires_a_revision_token():
             )
         )
         response = ws.receive_json()
-    assert response["type"] == "error" and response["replyTo"] == "stale"
-    assert response["payload"]["code"] == "memory.upsert_failed"
-    assert "expectedRevision" in response["payload"]["message"]
-    assert hub.memory.get(original.id).text == "The user lives in Delhi."
+        assert response["type"] == "error" and response["replyTo"] == "stale"
+        assert response["payload"]["code"] == "memory.upsert_failed"
+        assert "expectedRevision" in response["payload"]["message"]
+        assert hub.memory.get(original.id).text == "The user lives in Delhi."
 
 
 def test_memory_failures_are_reported_for_rollback():
