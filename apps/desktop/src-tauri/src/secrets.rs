@@ -126,8 +126,14 @@ async fn blocking<T: Send + 'static>(
 
 /// Save (or replace) a provider's API key. Returns its presence, never the key.
 #[tauri::command]
-pub async fn secret_set(provider: String, key: String) -> Result<SecretPresence, String> {
-    blocking(move || set_in(SERVICE, &provider, &key)).await
+pub async fn secret_set<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    provider: String,
+    key: String,
+) -> Result<SecretPresence, String> {
+    let saved = blocking(move || set_in(SERVICE, &provider, &key)).await?;
+    keys_changed(app);
+    Ok(saved)
 }
 
 /// Which of these providers have a saved key (and its last four characters). Invalid ids are skipped.
@@ -138,8 +144,26 @@ pub async fn secret_status(providers: Vec<String>) -> Result<Vec<SecretPresence>
 
 /// Remove a provider's key. Removing a key that isn't there is not an error.
 #[tauri::command]
-pub async fn secret_delete(provider: String) -> Result<(), String> {
-    blocking(move || delete_in(SERVICE, &provider)).await
+pub async fn secret_delete<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    provider: String,
+) -> Result<(), String> {
+    blocking(move || delete_in(SERVICE, &provider)).await?;
+    keys_changed(app);
+    Ok(())
+}
+
+/// The core gets keys in its environment at spawn: restart it so it sees the new set.
+fn keys_changed<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    std::thread::spawn(move || crate::core_supervisor::refresh(&app));
+}
+
+/// A provider's saved key, for the core supervisor's spawn environment (never sent to the UI).
+pub fn read_key(provider: &str) -> Result<Option<String>, String> {
+    if !valid_provider(provider) {
+        return Err(format!("unknown provider {provider:?}"));
+    }
+    store::get(SERVICE, provider)
 }
 
 #[cfg(test)]

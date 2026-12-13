@@ -1,5 +1,5 @@
 import { loadIkiModel } from "@ikijs/format";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { builtinPacks, userUrl } from "./packs";
 import { GESTURES as IKI_GESTURES } from "./iki/gestures";
 import { personaSummary } from "../studio/Studio";
@@ -129,5 +129,75 @@ describe("foldChat", () => {
       ["her", "Namaste!"],
       ["her", "Again"],
     ]);
+  });
+});
+
+describe("listPacksStrict and listPacks", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.doUnmock("@tauri-apps/api/core");
+    vi.resetModules();
+  });
+
+  it("propagates userPacks() errors in listPacksStrict while tolerant listPacks falls back to built-ins", async () => {
+    const err = new Error("list_user_packs failed");
+    vi.resetModules();
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    vi.doMock("@tauri-apps/api/core", () => ({
+      invoke: vi.fn(async () => {
+        throw err;
+      }),
+    }));
+
+    const { builtinPacks: loadBuiltins, listPacks, listPacksStrict } = await import("./packs");
+    await expect(listPacksStrict()).rejects.toThrow("list_user_packs failed");
+    await expect(listPacks()).resolves.toEqual(loadBuiltins());
+  });
+
+  it("merges built-ins and user packs with overrides and existing sort order", async () => {
+    vi.resetModules();
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    vi.doMock("@tauri-apps/api/core", () => ({
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "list_user_packs") {
+          return [
+            {
+              id: "reze",
+              pack: {
+                id: "reze",
+                displayName: "Reze",
+                renderer: "vrm",
+                modelPath: "model/custom.vrm",
+                importSlot: false,
+                imported: true,
+                license: { source: "User", terms: "MIT", url: "" },
+              },
+            },
+            {
+              id: "alpha-custom",
+              pack: {
+                id: "alpha-custom",
+                displayName: "Alpha Custom",
+                renderer: "vrm",
+                modelPath: "model/alpha.vrm",
+                imported: true,
+                license: { source: "User", terms: "MIT", url: "" },
+              },
+            },
+          ];
+        }
+        return [];
+      }),
+    }));
+
+    const { listPacks, listPacksStrict } = await import("./packs");
+    const strict = await listPacksStrict();
+    const tolerant = await listPacks();
+    expect(strict).toEqual(tolerant);
+    expect(strict.find((p) => p.id === "reze")?.source).toBe("user");
+    expect(strict.find((p) => p.id === "reze")?.modelUrl).toBe("hikari-pack://localhost/reze/model/custom.vrm");
+    const firstImported = strict.findIndex((p) => p.imported);
+    expect(firstImported).toBeGreaterThan(0);
+    expect(strict.slice(firstImported).map((p) => p.id)).toEqual(["alpha-custom", "reze"]);
   });
 });

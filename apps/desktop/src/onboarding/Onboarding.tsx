@@ -8,6 +8,7 @@ import { inTauri, useCoreStatus, type CoreStatus } from "../ui/coreBridge";
 import { Subscriptions } from "../util/subscriptions";
 import { characterHue, initials } from "../studio/format";
 import { openPermissionSettings, relaunchApp, requestPermission, usePermissions } from "./permissions";
+import { openExternal } from "../settings/native";
 import {
   PERMISSIONS,
   STEPS,
@@ -17,10 +18,12 @@ import {
   permissionView,
   permissionsContinueLabel,
   restoreFlow,
+  setupNotes,
   stepIndex,
   tagline,
   type PermissionId,
   type PermissionInfo,
+  type CoreSetup,
   type PermissionReport,
   type StepId,
 } from "./steps";
@@ -319,7 +322,35 @@ function PermissionRow({ info, status }: { info: PermissionInfo; status?: Permis
   );
 }
 
+const CORE_HEALTH = "http://127.0.0.1:8765/health";
+
+/** First-run downloads the core reports on `GET /health` (core/hikari_core/first_run.py), polled while connected. */
+function useCoreSetup(connected: boolean): CoreSetup | null {
+  const [setup, setSetup] = useState<CoreSetup | null>(null);
+  useEffect(() => {
+    if (!connected) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const r = await fetch(CORE_HEALTH);
+        const j = (await r.json()) as { setup?: CoreSetup };
+        if (alive) setSetup(j.setup ?? null);
+      } catch {
+        /* an older core without `setup`, or it just restarted */
+      }
+    };
+    void poll();
+    const t = window.setInterval(poll, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [connected]);
+  return connected ? setup : null;
+}
+
 function Brain({ core }: { core: CoreStatus }) {
+  const notes = setupNotes(useCoreSetup(core.connected));
   return (
     <>
       <Header eyebrow={stepEyebrow("brain")} title="Her brain">
@@ -332,6 +363,17 @@ function Brain({ core }: { core: CoreStatus }) {
           <span className="ob-sub">{core.connected ? "The core is running on this Mac. She's ready to talk." : "That's fine. This updates by itself as soon as the core starts."}</span>
         </span>
       </div>
+      {notes.map((n) => (
+        <p key={n.text} className={`ob-note ob-setup ${n.tone}`} aria-live="polite">
+          {n.tone === "busy" && <span className="ob-pulse" />}
+          <span>{n.text}</span>
+          {n.link && (
+            <button type="button" className="ob-setup-link" onClick={() => void openExternal(n.link!.url)}>
+              {n.link.label}
+            </button>
+          )}
+        </p>
+      ))}
       {!core.connected && (
         <ul className="ob-list">
           <li>She still lives on your desktop and reacts when you pat or drag her.</li>

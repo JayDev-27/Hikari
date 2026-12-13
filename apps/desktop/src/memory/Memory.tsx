@@ -5,6 +5,7 @@ import { ACTIVE_KEY, activeCharacterId } from "../avatar/characters";
 import { builtinPacks } from "../avatar/packs";
 import { characterHue, initials } from "../studio/format";
 import { IconCheck, IconSearch, IconTrash, IconWarn } from "../studio/icons";
+import { useHerPhoto } from "../settings/profilePhoto";
 import { usePanelLink } from "./link";
 import { ALL_CHARACTERS, KINDS, PAGE_SIZE, SEARCH_DEBOUNCE_MS, buildQuery, debounce, kindLabel, type KindFilter } from "./query";
 import { cleanItems, hasMore, initialMemState, isPending, loadingState, memoryErrorKind, memReducer, visibleItems, visibleTotal, type MemOp } from "./store";
@@ -267,7 +268,7 @@ export function Memory() {
       {unifiedTitlebar() && <div className="st-titlebar" data-tauri-drag-region />}
       <aside className="st-sidebar">
         <label className="mm-who" title="Whose memories to show">
-          {allChars ? <span className="mm-avatar mm-avatar-all" aria-hidden="true"><IconPeople /></span> : <Avatar id={namespace} name={who} />}
+          {allChars ? <span className="mm-avatar mm-avatar-all" aria-hidden="true"><IconPeople /></span> : <Avatar id={namespace} name={who} active={namespace === activeId} />}
           <span className="st-row-text">
             <span className="st-row-name">{allChars ? "All Characters" : who}</span>
             <span className="st-row-sub">{allChars ? "Everyone's memories" : namespace === activeId ? "On your desktop" : "Character"}</span>
@@ -453,13 +454,16 @@ function Row({ item, now, showKind, showWho, selected, anySelected, pending, edi
   );
 }
 
-function Avatar({ id, name }: { id: string; name: string }) {
+function Avatar({ id, name, active }: { id: string; name: string; active?: boolean }) {
   const pack = useMemo(() => builtinPacks().find((p) => p.id === id), [id]);
   const [broken, setBroken] = useState(false);
-  const img = pack?.avatarUrl && !broken;
+  // The active character wears the DP chosen in Settings; others keep their pack portrait.
+  const dp = useHerPhoto(pack?.avatarUrl);
+  const src = active ? dp : pack?.avatarUrl;
+  const img = src && !broken;
   return (
     <span className={`mm-avatar${img ? " has-img" : ""}`} style={{ "--hue": characterHue(id) } as CSSProperties} aria-hidden="true">
-      {img ? <img src={pack!.avatarUrl} alt="" draggable={false} onError={() => setBroken(true)} /> : initials(name)}
+      {img ? <img src={src} alt="" draggable={false} onError={() => setBroken(true)} /> : initials(name)}
     </span>
   );
 }

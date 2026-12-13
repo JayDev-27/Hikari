@@ -68,11 +68,21 @@ export async function userPacks(): Promise<CharacterPack[]> {
   }));
 }
 
+/** Combine built-in packs with user packs (a user pack overrides any built-in with the same id). */
+function mergePacks(builtins: readonly CharacterPack[], users: readonly CharacterPack[]): CharacterPack[] {
+  const byId = new Map(builtins.map((p) => [p.id, p]));
+  for (const p of users) byId.set(p.id, p);
+  return [...byId.values()].sort(sortPacks);
+}
+
+/** All packs, propagating user-pack listing failures (used when deletion recovery needs to detect refresh errors). */
+export async function listPacksStrict(): Promise<CharacterPack[]> {
+  return mergePacks(builtinPacks(), await userPacks());
+}
+
 /** All packs; a user pack overrides the built-in with the same id (filled import slot). */
 export async function listPacks(): Promise<CharacterPack[]> {
-  const byId = new Map(builtinPacks().map((p) => [p.id, p]));
-  for (const p of await userPacks().catch(() => [])) byId.set(p.id, p);
-  return [...byId.values()].sort(sortPacks);
+  return mergePacks(builtinPacks(), await userPacks().catch(() => []));
 }
 
 export async function getPack(id: string): Promise<CharacterPack | undefined> {

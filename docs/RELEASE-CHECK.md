@@ -4,7 +4,7 @@
 anything ships that shouldn't, or is missing. Run it after every `pnpm build`.
 
 ```bash
-pnpm build                                   # → src-tauri/target/release/bundle/{macos,dmg}/
+pnpm build                                   # core runtime + app → src-tauri/target/release/bundle/{macos,dmg}/
 pnpm -F desktop check:bundle                 # checks target/release/bundle/macos/Hikari.app
 pnpm -F desktop check:bundle path/to/Hikari_0.1.0_aarch64.dmg          # mounts read-only, checks, detaches
 pnpm -F desktop check:bundle --launch path/to/Hikari_0.1.0_aarch64.dmg # also runs it from the dmg
@@ -13,7 +13,8 @@ pnpm -F desktop check:bundle --launch path/to/Hikari_0.1.0_aarch64.dmg # also ru
 | Check | Fails when |
 |---|---|
 | Info.plist | identifier/version differ from `tauri.conf.json`; `NSMicrophoneUsageDescription` missing (macOS kills the app on mic access without it); `LSMinimumSystemVersion` wrong |
-| Structure / size | executable or icon missing; app over 400 MB (warns over 200 MB) |
+| Structure / size | executable or icon missing; app over 400 MB without the bundled core (warns over 200 MB) |
+| Bundled core | `Resources/hikari-core/` (scripts/build_core_runtime.sh) over 2.5 GB (warns over 1.8 GB); its launcher isn't executable or its Python is missing; any model weights (`.safetensors`, `.pth`, `.onnx`, `.gguf`… over 1 MB) in it or anywhere in the bundle. A build without it (`pnpm build:app-only`) is a warning |
 | Secrets | a `.env`, `.pem`, `.p12`, `.key`, `id_rsa`, `credentials.json`… anywhere in the bundle or the embedded frontend; an API key or private key pattern (Anthropic, OpenAI, AWS, GitHub, Slack, Google, Hugging Face) in the executable or in `dist/` |
 | Cubism Core licence | any embedded `live2d/` file other than `live2dcubismcore.min.js` (the only file in the SDK's `RedistributableFiles.txt`, see `docs/LICENSES.md`); any archive; Core missing (pass `--no-live2d` for builds made without the SDK) |
 | Resources | `index.html`, the JS bundle, every built-in pack in `characters/` and its model file are embedded |

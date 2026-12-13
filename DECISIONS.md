@@ -2,6 +2,594 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-10 — The stage recovers when WebKit drops its WebGL context (A's folder, found in B's whole-app test)
+
+In the whole-app test the stage turned into an opaque white box: the caption bubble still showed, but there was no
+character and no transparency, until relaunch. The app log had the cause: an uncaught `null is not an object
+(evaluating 'this._lastColorMask[0]')` in the Live2D renderer, which happens when the WebGL context is lost (WebGL
+getters return null). WebKit drops WebGL contexts under GPU memory pressure, and with Ollama, Kokoro and Hima-ASR all
+on Metal sharing unified memory, that pressure is normal for Hikari. No renderer handled `webglcontextlost`.
+
+`src/stage/glRecovery.ts` now watches the stage host for a canvas losing its context. It calls `preventDefault()` so
+WebKit may restore the context, then reloads the character on a fresh canvas: when the context comes back, or after
+1.5 s if it doesn't. Losses within a minute of each other back off (2, 4, 8 … 60 s). This covers all three renderers,
+because it reloads through the same path as a character switch. Checked in a browser with `WEBGL_lose_context`: the old
+canvas goes, a working one replaces it, and she's back within 2 s.
+
+Follow-up the same day: in the real app, a loss that WebKit restored straight away started the in-place reload, which
+then never finished, so she vanished and only her caption bubble was left. So the stage now also starts an 8 s
+watchdog: if she isn't attached again by then, it reloads the whole stage page (fresh JS heap and contexts), which
+reconnects to the core within about a second. The same test showed the 4B model filling a name slot with a placeholder
+("at 3 a.m., [name].", read as "3 a.m., .") or, when told to just say "you", with "you, you". The system prompt now
+says not to address the user by name until they've given it, and the text pipeline drops a comma left dangling before
+end punctuation.
+
+## 2026-12-10 — She speaks first: welcome back and check-ins (B; M7 proactive scheduler)
+
+`core/hikari_core/proactive.py`, all in the core, no protocol change. Every 15 s the core reads macOS's idle time (time
+since the last keyboard/mouse input, from `ioreg`; it keeps growing while the screen is locked) and may start a turn of
+her own (`start_turn(..., own=True)`, as the timer ring does, so it never triggers tools):
+
+- **Welcome back:** after 20+ minutes away, within 30 s of the first input again, if nobody talked meanwhile (the phone
+  bridge, say).
+- **Check-in:** no conversation for 2.5 hours while you're at the Mac (input within the last minute).
+
+Limits: a stage (role "ui") must be connected, with no reply generating or playing; at least 20 minutes between any two
+lines she starts; no welcome from midnight to 7:00, no check-in outside 9:00–22:00. Without idle time (not macOS) she
+never speaks first. The note she gets says how long it's been and the local time, and tells her never to write a name
+placeholder: in the first live test the 4B model wrote "Welcome back, [name]!", and the dropped tag left "Welcome
+back, !". Her own turns stay in the conversation history but are kept out of memory extraction, so a timer or a
+check-in note never becomes a "fact" about the user. On by default from the CLI and the app; `--no-proactive` /
+`HIKARI_PROACTIVE=0` turns it off. A Settings switch for it waits for the app side (the supervisor already passes env
+at spawn).
+
+We read presence from the core rather than the app's lock/display watcher (`presence.rs`) because that would need a
+new protocol message, and idle time also covers "at the desk but not touching it".
+
+## 2026-12-10 — The core exits when the app that started it dies (A + B)
+
+The supervisor stops its core on a normal quit, but a killed app (force quit, `kill -9`, a crash) left the core
+running with its models in memory. Now the supervisor passes its own pid as `HIKARI_PARENT_PID` (one line in
+`core_supervisor.rs`, A's folder), and the core (`hikari_core/parent_watch.py`) checks every 2 s that the process
+still exists. Once it's gone, the core stops itself the normal way, and exits hard if that takes over 10 s. A core
+started by hand (`pnpm core`) gets no `HIKARI_PARENT_PID` and watches nothing. We poll the pid because the
+alternatives don't work here: watching the parent changes nothing under `uv run` (uv is the parent, and it stays
+alive), and a pipe on stdin would break `uv`.
+
+## 2026-12-10 — Hikari.app carries its own core: python-build-standalone sidecar (B; M8)
+
+A fresh Mac needs no repo checkout and no `uv`. `scripts/build_core_runtime.sh` (run by `pnpm build`) builds
+`build/core-runtime/hikari-core/`, and Tauri copies it to `Hikari.app/Contents/Resources/hikari-core/` through
+`bundle.resources` in `src-tauri/tauri.bundle.conf.json`. `core_supervisor.rs` already preferred that path.
+
+- **python-build-standalone, installed by uv** (`uv python install --install-dir`), CPython 3.12.16. uv already
+  manages these builds, so no second downloader or checksum list to keep.
+- **No venv: packages go in the interpreter's own site-packages.** A venv hard-codes its build path in
+  `pyvenv.cfg` and its scripts. A standalone CPython with its own site-packages works from any folder. Exact versions
+  come from `uv export --frozen --extra speech --no-dev`, and the core itself is installed as a normal wheel.
+- **Launcher `bin/hikari-core`** sets `PYTHONHOME`, `PYTHONNOUSERSITE`, `PYTHONDONTWRITEBYTECODE` and clears
+  `PYTHONPATH`/`VIRTUAL_ENV`, then `exec`s `python3.12 -s -m hikari_core`. `exec` keeps the pid the supervisor
+  SIGTERMs. Bytecode is compiled at build time with `--invalidation-mode unchecked-hash`. The bundler doesn't keep
+  file times, so timestamp `.pyc`s would always look stale. Python must never write `__pycache__` into a signed
+  `.app`, because that breaks its seal.
+- **Trimmed:** stdlib tests, tkinter/Tcl/Tk, idlelib, headers, static libpython, torch/MLX headers and CMake files,
+  onnxruntime's tools and datasets, `tests/` folders, and `bin/` scripts (their `#!` lines point at the build folder).
+- **`pnpm dev` is unchanged.** The resources live in a separate config passed only by `pnpm build`, so dev builds
+  don't need the 1.6 GB runtime and keep using `uv run` in the repo. `pnpm build:app-only` builds without it (the
+  old behaviour). Re-runs are skipped while the lockfile, `pyproject.toml`, `hikari_core/` and the script are
+  unchanged (~75 s from a warm uv cache when they're not).
+- **First run downloads, nothing ships** (`core/hikari_core/first_run.py`). The speech engines already fell back
+  to the Hub during warmup; now the log says so up front. When Ollama is the *main* provider and lacks the model,
+  the core runs `POST /api/pull` alongside the speech warmup. It doesn't pull when Ollama is only the fallback
+  behind a cloud provider: gigabytes for a fallback nobody asked for. Missing Ollama is told apart from Ollama not
+  running (by its install paths). The state is in `GET /health` → `setup`, readable from the app's origins only
+  (CORS), and the onboarding's "Her brain" step shows it with a "Get Ollama" link. A turn that fails because
+  Ollama is unreachable or still pulling says why, instead of `connection refused`. This is HTTP, not the WebSocket
+  protocol: the schema is unchanged.
+
+- **espeak-ng's 160-byte data path.** libespeak-ng (Kokoro's Hindi front end) resolves symlinks in its data path,
+  then ignores the path without a warning when it's 160 bytes or more. It falls back to the wheel's build path, and
+  the first Hindi sentence kills the core. Inside an `.app` the path is 122 bytes from /Applications and more from
+  anywhere deeper. Our test copy hit it at 163 bytes, and so did the build's temp folder, because /var resolves to
+  /private/var. `engines/espeak_path.py` copies the data (19 MB, once per espeak build) to
+  `~/Library/Caches/Hikari/` when the resolved path is over 140 bytes. A symlink was tried first: espeak resolves
+  it. The build script now checks Hindi G2P in the built runtime.
+
+Sizes (M2, this build): runtime **1.53 GB** on disk (28,595 files; torch 555 MB, MLX 241 MB, llvmlite 125 MB, transformers
+120 MB, onnxruntime 78 MB, scipy 67 MB); Hikari.app **1.57 GB** (41 MB without the core); `.dmg` **519 MB**. `check:bundle` budgets the
+core apart from the app: warns over 1.8 GB, fails over 2.5 GB, and fails on any model weights in the bundle.
+
+Tested with the runtime copied out of the repo and started with an empty environment (`env -i`, no uv on PATH).
+With an empty `HF_HOME` and an Ollama model not yet pulled, it downloaded 717 MB of speech models, pulled the model,
+was ready in 74 s, and `console --say "hi"` got a spoken reply. With Ollama unreachable, `/health` said
+`not_running` and the turn's error said to open Ollama or add a cloud key. The bundled copy inside the built `Hikari.app`, copied
+out of the repo to a 163-byte-deep folder and started the same way, was ready in 12.5 s. It answered "hi" and a
+Hindi sentence with speech, and wrote nothing into the bundle. The app itself, opened from that copy:
+`core_supervisor` logged `started pid … (…/Hikari.app/Contents/Resources/hikari-core/bin/hikari-core …)`, port
+8765 answered, the UI connected (`hello from ui`), models were ready in 12.7 s, and `console --say "hi"` got a
+spoken reply. Quitting the app normally stopped the core (`core: stopping`, port freed). A SIGTERM to the app
+doesn't stop it, because the supervisor stops the core on `RunEvent::Exit` only. That's the case for any build.
+
+Not yet: Developer ID signing + notarisation. Signing will need `--deep`/per-file signing of the runtime's 246
+Mach-O files, plus the hardened-runtime entitlements Python needs (`allow-unsigned-executable-memory` for
+torch/numba JIT). Trimming torch further (it's only Kokoro's runtime) would cut a third of the size.
+
+## 2026-12-10 — Agent tools, core side: open apps and timers behind the app's tiers (B)
+
+The M7 demo ("Open VS Code and set a 25-min timer") now works end to end. The app already had the confirm dialog,
+Activity log and panic hotkey; the core had no tools. `core/hikari_core/tools.py`:
+
+- **Requests are recognised in the user's words, not left to the model.** English plus common Hinglish ("Chrome
+  kholo", "25 minute ka timer"). A 4B local model calls tools unreliably, and here a made-up call is worse than a
+  missed one. Phrasings that aren't requests ("don't open Safari", "did you open…", "I'm open to it") are skipped,
+  and an app has to be installed to match. A cloud model's native tool calling can come later, behind the same
+  tiers.
+- **`open_app` is tier act.** The app's dialog asks first, and `open -a` runs only on `tool.confirm {approved}`. A
+  refusal, the dialog's 60 s timeout or the panic hotkey (`callId: "*"`) ends it with `tool.result {ok: false}`.
+- **`timer.set` / `timer.cancel` are tier read** (they only change her own state): they run at once and are logged.
+  When a timer rings she says so in a turn of her own (`turn.start {reason: "text"}`), after any reply still being
+  spoken. That turn's text is never checked for tool requests: in the live test it re-armed the timer forever until
+  this was fixed.
+- **Her reply is told what is true**, with a note on that message only: "already done" for a timer; "waiting for
+  their OK, the dialog is only for Notes" for an app. Several calls get one numbered note, because the 4B model
+  mentioned one call and forgot the other.
+
+Live test (real app, real core, `qwen3.5:4b`): "open Notes and set a 20 second timer please" showed the app's
+"Hikari wants to act: Open Notes" dialog. Notes opened only after Allow, and the timer rang once, 20 s later, with
+a spoken line. Also fixed while testing: a dropped cue tag or emoji between two spaces left a double space in
+captions.
+
+Not yet: other tools (the Peekaboo / macos-mcp agent), proactive check-ins, and confirming by voice ("yes, open it").
+
+## 2026-12-10 — The app starts the core itself (A + B)
+
+Until now Hikari.app only connected to a core someone had started with `pnpm core`, so double-clicking it gave an
+offline character. `src-tauri/src/core_supervisor.rs` (a B change in A's folder, for the integration) now:
+
+- **Leaves a running core alone.** If `127.0.0.1:8765` already answers (a developer's `pnpm core`, the fake core) it
+  starts nothing, and checks every 3 s so it can step in when that core goes away.
+- **Finds the core:** a bundled `Resources/hikari-core/bin/hikari-core` (the M8 python-build-standalone sidecar, not
+  built yet), else `uv run hikari-core` in the repo's `core/` (`HIKARI_CORE_DIR`, or found by walking up from the app
+  binary; `uv` looked up in `~/.local/bin`, `~/.cargo/bin`, Homebrew). So today it works from a checkout, not on a
+  fresh Mac.
+- **Passes keys and choices at spawn,** as agreed on 2026-11-26: each Keychain key as `HIKARI_KEY_<PROVIDER>`, the
+  Conversation provider/model from Settings as `HIKARI_LLM_PROVIDER` / `HIKARI_LLM_MODEL` ("local" = Ollama; "auto"
+  = the core's default). A cloud provider with no saved key runs on the local model instead. Keys never cross the
+  WebSocket, and Python never reads the Keychain.
+- **Restarts it** when the LLM choice or the set of keys changes (`settings://changed`, or a key saved/removed in
+  Settings), and after a crash with backoff (2, 5, 15, 30, then 60 s). Its output goes to
+  `~/Library/Logs/com.hikari.companion/core.log`. Quitting the app stops the core it started. `HIKARI_NO_CORE=1`
+  turns it off.
+
+The core gained presets for the rest of the Settings catalogue (Gemini, Anthropic, DeepSeek, Mistral, through their
+OpenAI-compatible endpoints), and a local model picked in Settings that isn't pulled falls back to an installed one
+instead of failing every reply. `settings.update` over the WebSocket (DECISIONS 2026-11-26) is still not in the
+protocol: a restart costs ~15 s of model loading, acceptable for a setting changed rarely.
+
+## 2026-12-10 — Mood engine, and fixes from the first whole-app test (B)
+
+The real Tauri app (`Hikari.app`, debug bundle) was run against the real core (Hima-ASR, `qwen3.5:4b`, Kokoro) on an
+M2 and talked to through the protocol console, with screenshots of the stage. What it found:
+
+- **She called the user "Hikari".** With Hiyori selected, "Hi Hikari! I'm …" made the 4B model take the app's name
+  as the user's, and memory extraction then stored "The user's name is Hikari". The system prompt now says both
+  names are hers and never the user's, and that she doesn't know the user's name until told. The extraction prompt
+  says the same, and the core drops any fact that gives the user one of her names. Rerun: "Oh, Riya!", and memory
+  stored "The user's name is Riya."
+- **Replies without cue tags left her face blank,** and emoji reached captions and TTS. Emoji are stripped from the
+  stream. When a reply carries no emotion, one is inferred from her sentence (or sympathy, when the user's message
+  is unhappy and her sentence is neutral), at moderate intensity.
+- **A reply right after a memory pass was ~4 s slower:** the pass evicts Ollama's single prompt cache and primes it
+  again, and at 20 s of quiet that often collided with a normal pause. `memory_idle_s` is now 45 s.
+- **`pnpm build` failed on main:** the Rust `tauri` crate is 2.13 but `@tauri-apps/api` was locked at 2.12.5, and
+  `tauri build` refuses mismatched versions. `@tauri-apps/api` is now `^2.13.0` (lockfile only; A please check).
+- **Mood (M3).** `mood.py` keeps valence × arousal per character, roughly Russell's circumplex:
+  - Each emotion she shows pulls it towards that emotion (18% × intensity).
+  - The user's words pull it a little; sad news pulls twice as hard. The word list covers English, romanised Hindi
+    and Devanagari, handles simple negation ("khush nahi") and weighs unhappy words double.
+  - It fades to her baseline (half-life 20 min), which is sleepier at night.
+  - It reaches her as a mood note with the user's message, only when it has moved ≥ 0.25 from her baseline.
+    Measuring from neutral instead noted "cheerful, quiet" on every message at 3 am.
+  - It reaches the app as `valence`/`arousal` on `avatar.emotion`, plus a resting expression after each reply.
+    The app holds an emotion 5 s, so the core refreshes the resting expression every 4.5 s while idle.
+  - Resting faces come only from mood-like emotions (joy, fun, sorrow, angry, sleepy): a happy mood nearest to
+    "teasing" rested as a frozen smirk. Nothing happy rests right after sad news.
+  - No protocol change.
+- **Seen in the app:** caption bubble, mouth moving with the words, blush and head tilt during a reply, a closed-eye
+  smile resting face after happy news. Warm replies: first audio 1.3–1.7 s (Hinglish 1.5 s).
+- **Not fixed: the 4B model's Hinglish is weak** ("Tere dimaag mein koi toh hai hi nahi aaj…"): muddled and too
+  familiar. A bigger local model or a cloud provider (router failover) is the fix, not prompting.
+
+## 2026-12-10 — LLM router with failover (B)
+
+- **A chain, not a single provider:** `--llm-fallback` lists providers to fail over to, in order (presets, keys from
+  `HIKARI_KEY_<NAME>`, a cloud fallback without a key is skipped with a warning). The default `auto` means local
+  Ollama behind a cloud provider and nothing behind local Ollama. Falling back from local to the cloud would send a
+  private conversation somewhere the user didn't choose, so that only happens when listed.
+- **Before the first token** (refused connection, HTTP error, a garbled or cut stream, no first token in 8 s; ×4 for
+  Ollama, which may be loading the model; never for the last provider left): the next provider gets the same request.
+- **Mid-reply:** captions and TTS already have the text, so starting over isn't an option. Research 04 §2.4 suggested
+  the instruction strategy: tested live with `qwen3.5:4b`, it ignored "continue exactly" and began a new sentence
+  ("…with lots of I add a squeeze of lemon"). Ollama continues a trailing assistant message as the same turn, which
+  was seamless in every run ("…with lots of sugar and milk."), so adapters that can (`continues_prefill`, Ollama) get
+  the partial reply as a prefill. The others get the instruction, and a restated start is trimmed by matching the
+  overlap (held until 24 characters or a sentence end).
+- **Found on the way:** a stream cut off without `[DONE]` or a finish reason ended quietly, so she would have stopped
+  mid-sentence with no error. The OpenAI-compatible adapter now raises unless the stream finished, and so does the
+  Ollama adapter without its `done` line. `LLMError` carries the HTTP status and Retry-After for benching.
+- **Benching:** 429 → Retry-After or 60 s; 401/403 → 10 min; else 20 s doubling to 5 min, reset on success. Every
+  change is sent to UI clients as `provider.status` (`active`, `failover` with "Standing in for …", `benched` with the
+  reason, `ok`), and the whole chain on `hello`, matching the Settings badges. No protocol change.
+- **Only the provider answering is primed and warmed:** a local model in reserve would hold ~3 GB on an 8 GB Mac
+  (the Light profile loads local models only when needed). Its first reply after a failover pays the load.
+- **Measured** with a fake cloud provider on 127.0.0.1 and the real local Ollama on an M2: cut mid-reply → the local
+  model went on with the same sentence ~0.8 s later; provider returning 503 → local first token after ~0.1–0.5 s.
+- **Not yet:** the app choosing the chain (`settings.update`, needs a protocol change), latency-based ordering.
+
+## 2026-12-10 — Bridge chat commands (B)
+
+- **What:** the bridge answers `/help` (`/start`), `/status`, `/persona [id]` and `/voice on|off|mirror` itself
+  (`core/hikari_core/bridges/commands.py`). These are Phase 2 of `docs/WHATSAPP-BOT-PLAN.md`. Any other `/…` text goes to
+  her unchanged. **No protocol change.**
+- **`/persona`** reads the packs from `characters/` (`HIKARI_CHARACTERS_DIR` overrides) and sends the same
+  `character.select` the desktop app sends. The core has one active character, so this also switches the app's
+  avatar's persona until the app selects again. It's acceptable because the owner is the only user.
+- **`/status`** can't name the core's current character, because the protocol has no query for it. It reports the
+  character the bridge itself last selected, or "whatever the desktop app picked".
+- **`/voice`** is per chat and lives in the bridge's memory (resets on restart). The default is `--voice-replies`.
+- **No `/model`:** the core picks its LLM provider at start-up, and the protocol has no message to switch it.
+  Restarting the core from a chat would mean the bridge supervising the core process. That waits for the `launchd`
+  phase (Phase 5).
+
+## 2026-12-09 — Messaging bridge: WhatsApp (Cloud API) and Telegram (B)
+
+- **What:** `hikari-bridge` (`core/hikari_core/bridges/`, `pnpm bridge`) lets the owner chat with her from a phone.
+  It is a separate process and a plain protocol client of the core (`hello {role: "console"}`): text → `text.in`,
+  a voice note → push-to-talk `audio.in.chunk`s + `turn.end`. The reply is the `tts.chunk.text` sentences (exactly what
+  the core keeps in its history), with the `llm.token` text as a fallback if TTS produced nothing. For a voice note,
+  her `tts.chunk` PCM also goes back as an OGG/Opus voice note (ffmpeg). **No protocol change.**
+- **WhatsApp:** the official Business Cloud API only. The webhook (`127.0.0.1:8780/whatsapp/webhook`, exposed through
+  a tunnel) answers Meta's `hub.verify_token` check. It rejects a POST without a valid `X-Hub-Signature-256` (HMAC
+  of the raw body with the app secret) with 401. Messages for another phone number id, from numbers outside
+  `HIKARI_WHATSAPP_ALLOW`, or already seen (Meta retries) are dropped after a 200, so Meta doesn't retry them.
+  Unofficial WhatsApp Web libraries (Baileys, whatsapp-web.js) break
+  WhatsApp's terms and risk a ban. They are documented as a possible opt-in, not shipped.
+- **Telegram:** Bot API `getUpdates` long polling, so nothing is exposed. Only chat ids in `HIKARI_TELEGRAM_ALLOW`
+  get an answer, and other chats' ids are logged so the owner can find their own.
+- **Fail closed:** a platform with a token but an empty allowlist (or, for WhatsApp, no app secret or verify token)
+  refuses to start. Secrets are read only from the environment or `core/.env` (git-ignored, never overriding the
+  shell), never from flags. httpx's request logging is off because Telegram URLs contain the token, and Telegram
+  errors are redacted.
+- **History: shared, not per chat.** The core has one user and one history per character, and the bridge only
+  allows the owner. So WhatsApp, Telegram and the desktop app are one conversation: she remembers across them, and
+  no second history or store is needed. The cost: the core sends each turn to `ui` clients too, so an open desktop
+  app also speaks phone replies aloud, and a phone turn interrupts a reply she is speaking at the desk (and the
+  other way round; the phone then gets what she said up to there). Turns are serialised in the bridge (FIFO), so
+  messages from both platforms never cut each other off. For separate, silent phone chats, run a second core
+  (`--port 8766`) and set `HIKARI_CORE_URL`. Per-chat histories or a silent/"remote" client role would need a
+  protocol change (`Hello.role`, a broadcast filter). Left for later, if the shared model turns out wrong in use.
+- **One WebSocket per turn:** the bridge connects, says hello, runs one turn and closes. That needs no reconnect
+  logic across core restarts, and costs about a millisecond on loopback.
+- **Verification:** `tests/test_bridges.py` (28 tests) runs a real in-process core with mock engines on a loopback
+  port; WhatsApp and Telegram are `httpx.MockTransport` fakes. It covers webhook verification, signature rejection
+  (missing, forged, wrong secret), allowlist rejection on both platforms, text and voice-note round trips, retry
+  dedup, ordering, core-down notice, token redaction and the ffmpeg codec (when ffmpeg is installed). **Not tested
+  against the real Meta or Telegram services** (no accounts in the implementation session).
+
+## 2026-12-08 — Acoustic A/V sync measurement (#28) (A)
+
+- **What:** `pnpm -F desktop avsync --mic` runs the same calibrated 10-burst turn, but "heard" now comes from the microphone — or a loopback device, which is just another audio input. The probe opens a raw capture stream on the stage's own AudioContext with echo cancellation, noise suppression and AGC **off**: WebKit's canceller removes audio this WebView plays (see `src/audio/capture.ts` and the 2026-11-20 capture note), so leaving it on would erase the test signal.
+- **Onsets and clock:** `src/dev/avSyncMicWorklet.ts` posts 512-sample chunks stamped with the AudioWorklet's `currentTime` (the processing clock, not the output-presentation clock). `src/lipsync/acoustic.ts` builds a ~5 ms RMS envelope, finds each burst's crossing at half the measured noise-to-peak height, and interpolates it. Detection is per expected burst, so a missed burst stays `null` instead of shifting every later one. `fitCtxClock` maps context seconds to `performance.now()` with a median offset (the spread is logged); the acoustic path never calls `getOutputTimestamp()`.
+- **Mouth-open frame time stays honest:** a frame's mouth value is sampled for its displayed time (`audibleTime() + frameIntervalS`), the probe records the rAF timestamp, and `analyzeSync` adds one measured median frame interval (the next vsync). That is independent of the audio measurement. In mic mode the output timestamp is used only for the `reported` comparison number; the JSON puts the acoustic result at the top level and `acoustic.delayVsReportedMs` says how much later the mic heard each burst than WebAudio claimed.
+- **Residual bias, stated rather than hidden:** WebAudio exposes no input timestamp. A mic-captured onset is stamped when its input block reaches the audio graph, so the measured offset reads slightly early (lips look earlier) relative to acoustic truth; the track's `latency` setting is logged as `acoustic.inputLatencyMs` when present but is not applied. For headphones use a loopback (`--mic-device=BlackHole`, matched by label); a Bluetooth headset's own mic forces macOS into HFP and changes the output path being measured, so keep the built-in input for a Bluetooth output where possible.
+- **Verification:** `src/lipsync/acoustic.test.ts` covers envelope placement, onset detection (real latency, a missed burst, a loud room, silence), clock mapping and an acoustic-onsets → mouth-frames offset; typecheck, lint, tests and `vite build` pass. **Real-device runs were not done in the implementation session** (no Rust toolchain or synced model assets there), so no speaker/headphone numbers are recorded yet. Run `pnpm -F desktop avsync` and `pnpm -F desktop avsync --mic` once per output device (built-in speakers, wired, Bluetooth) and add the means here.
+
+## 2026-12-10 — Long-term memory service, v1 (B)
+
+- **Store:** one SQLite file per user (`~/Library/Application Support/Hikari/memory.sqlite3`, `--memory-db`,
+  `--no-memory`) holding protocol MemoryItems namespaced by character id. Search follows research 04 §3.4 without the
+  vector leg: FTS5 `unicode61` words (Indic vowel signs count as letters) plus FTS5 `trigram` for romanised Hinglish,
+  fused with RRF (k=60, trigram weight 0.5), then × (1 + 0.3·importance) × recency (30-day half-life, refreshed on
+  recall). Replaced facts are kept with `valid_to` and hidden. Timestamps are ms; seconds from the app are converted.
+- **Recall goes with the user message,** like the language hint: the 6 best memories are appended to the request's
+  last message only, never to the system prompt or the stored history, so the cached prefix from 2026-12-07 survives.
+- **Extraction runs in quiet moments, not after each reply.** Ollama keeps a single prompt cache, so an extraction
+  request right after a turn would evict the primed prefix for the next one, and each pass takes 2–10 s on an M2.
+  The hub waits 20 s without a turn, extracts from the pending exchanges (at most the last 12 messages) for each
+  character, then primes again. A new turn cancels the pass and keeps the exchanges for later.
+- **Extraction prompt** (mem0's ADD/UPDATE/NOOP): the LLM gets the new exchanges and the related memories with ids
+  and answers with JSON ops. `fact` is about the user and `self` is what she said about herself. Today's date is in
+  the prompt so "tomorrow" is written as a date. The core skips an add that repeats a memory (trigram similarity
+  ≥ 0.8, or every word already in one) and parses replies defensively (code fences, prose, bad elements).
+- **Checked with the real `qwen3.5:4b`** on English, Hinglish and small-talk conversations: name, job, likes, a move
+  (an update of "lives in Delhi"), and "my sister's wedding is tomorrow" became the real date. Small talk produced
+  nothing. Earlier runs before the prompt and dedupe fixes missed the wedding and duplicated the move. The small model
+  still varies from run to run.
+- **Not yet:** embeddings (sqlite-vec + EmbeddingGemma, gated on HF), consolidation (summaries, decay, merging),
+  Letta-style core blocks, episodes. Upsert and delete send nothing on success, as the app expects.
+
+## 2026-12-08 — Hindi/English text normaliser before TTS (B)
+
+- **Why:** probing Kokoro's two front ends (misaki for English and romanised Hinglish, espeak-ng for Devanagari)
+  showed common Indian-conversation text read wrongly. "₹10,000" became "rupee ten, zero zero zero", the ₹ was
+  dropped in "Mujhe ₹200 chahiye" and "₹500 दे दो", "9876543210" became "nine billion…", "5 km" was "five K M",
+  "2.5 लाख" was "do . paanch" and "1/2 कप" was "ek slash do".
+- **What:** `text/normalize.normalize_for_tts` runs on each chunk just before TTS. Captions, `tts.chunk.text` and
+  history keep what she wrote. Devanagari chunks get Hindi readings, everything else English ones:
+  - money after the amount ("500 rupees" / "500 रुपये");
+  - phone numbers (10–13 digits) read digit by digit;
+  - Indian grouping as lakh/crore ("1,50,000" → "1 lakh 50000");
+  - clock times ("10 30 AM", "10 बजकर 30 मिनट");
+  - common fractions ("half", "आधा"), units after a number ("kilometres", "किलोमीटर");
+  - Hindi decimals ("ढाई", "डेढ़", "3 दशमलव 7 5"), and "#1" ("number 1", "नंबर 1").
+- **Left alone:** plain integers, ordinals, percentages and "2.5 lakh" in Latin text, because both front ends already
+  read them well (and numbers stay digits for them to read). Every rewrite was checked against the real front end.
+- **Not done:** reading romanised Hindi words with Hindi pronunciation. misaki says "Mujhe" as an English word; that
+  needs a Hinglish G2P or a Hindi-capable voice (Hima TTS, licence pending).
+
+## 2026-12-08 — Short TTS chunks are cached; Kokoro stays on the CPU (B)
+
+- **Cache:** `engines/tts_cache.CachedTTS` wraps the real TTS (Kokoro or `say`) and keeps the audio and phoneme timings
+  of chunks up to 32 characters in a 256-entry LRU. Common opening reactions are synthesised at start-up. Kokoro and
+  `say` give the same audio for the same text and voice, so a hit sounds identical. The prompt makes every reply open
+  with a short reaction that the splitter sends on its own, so the chunk the user waits on is often one heard before.
+  `--no-tts-cache` (or `HIKARI_TTS_CACHE=0`) turns it off.
+- **Measured** (M2, all 5 bench cases × 8 runs, cache off then on): 40% of first chunks were hits. First-chunk TTS
+  went from 557 to 363 ms on average (hits ~0 ms, misses ~0.59 s) and heard latency from 2.06 to 1.92 s on average.
+  Medians stay noisy (~1.9 s either way) because LLM timing varies more than this saving. The most common first
+  chunks were "Arre haan!", "अरे वाह!" and "नमस्ते!"; English openings vary more ("Oh, let's make something yummy!").
+- **Kokoro on MPS rejected:** alone it is ~2× faster than the CPU (180–300 vs 380–540 ms for a first chunk), but in a
+  real turn it competes with Ollama for the GPU, and sentence → first chunk went to 1.0–1.7 s (vs ~0.6 s on the
+  CPU). Torch CPU thread count (2–8) made no real difference. `--tts-device cpu` stays the default.
+- **Still open for 1.2 s:** the LLM (~0.5–0.8 s to first token, plus ~0.3–0.5 s to the first sentence) and
+  first-chunk TTS on a cache miss (~0.6 s).
+
+## 2026-12-07 — Cache-friendly history: append-only window + priming the next prefix (B)
+
+- **Problem (2026-12-03):** the history window was `history[-24:]`, sliding by one exchange every turn once a
+  conversation was long. The prompt right after the system prompt changed every time, so Ollama's prompt cache matched
+  only the system prompt and re-read ~1,400 tokens of history on every reply.
+- **Window:** `prompt.cache_window` keeps the window append-only from an anchor message (held by identity, so trims and
+  barge-in edits don't move it). Past 2 × `history_turns` messages (12 exchanges) it jumps to the newest
+  `history_turns` messages (6 exchanges), starting at a user message. Context now varies between 6 and 12 exchanges.
+- **Priming:** a jump alone costs up to ~8 s of prompt work on an M2, worse than one slide. So after every turn (and
+  after a barge-in rewrites history) the hub primes the LLM with exactly the next turn's system prompt + window, while
+  her reply plays. Turns already wait for an in-flight prime (`PRIME_WAIT_S`), so a very fast follow-up is still
+  correct, just not faster.
+- **Measured** (M2, back to back, median of 6): LLM first token 3.1–3.3 s → 0.56–0.76 s; audible 4.1–4.3 s →
+  1.8–2.2 s. Details in core/README.md. The 1.2 s target still needs TTS first-chunk time (~0.6–0.8 s) to come down
+  and the remaining cache misses (a few turns at 3.5–5.2 s) to be found.
+- **Not changed:** what is stored in history (spoken text without cue tags, user text without the language hint)
+  differs a little from what the model saw, so the last exchange is always re-read (~100 tokens). Priming covers it.
+
+## 2026-12-04 — Record and replay completed turns (B)
+
+- A fixture is one complete turn's core WebSocket frames in JSONL, with PCM and phoneme timings intact. Capture
+  with `scripts/record_turn.py` and replay with `hikari-core --replay-turn <file>`. Each trigger gets a new turn ID,
+  with the recorded event timing and the core's normal cancellation path. Local captures can include conversation
+  text and audio, so JSONL captures in `fixtures/turns/` are ignored by Git by default.
+
+## 2026-12-03 — Honest latency benchmark, history trimmed to the context (B)
+
+- **The benchmark no longer replays identical prompts** (Codex review of #67). Its unmeasured warm-up pass used to
+  send the exact prompts the timed runs then reused, so the timed runs hit Ollama's prompt cache in a way a real
+  conversation never does. Every call now adds one new exchange to a rolling history capped at 12 exchanges, as
+  `Hub.start_turn` keeps it. So in a full conversation the oldest exchange falls out (Codex's second review of #67:
+  only appending had kept all 12 exchanges as a fixed prefix).
+- **Honest results with a full window** (M2 16 GB, median of 3 runs, persona plus 12 rolling exchanges, ~1,400
+  tokens):
+  - **3.3–4.0 s until the user hears her (Bluetooth). No case meets 1.2 s.**
+  - Once the window slides, everything after the system prompt changes every turn. Ollama processes the whole history
+    again: ~2.0–2.5 s, and 5.5–5.9 s on a full cache miss.
+  - With a growing (not yet full) window, the old history stays a cacheable prefix, and that step took 0.28–0.48 s
+    (1.5–2.3 s heard), still with ~5.8 s misses in about a third of calls.
+  - The figures in the entry below (0.98–1.36 s heard) are optimistic: they came from replayed prompts.
+  - **Design lead:** a history that only grows between summary checkpoints, instead of sliding every turn, would keep
+    a stable prefix for the cache. This is for the Ollama prompt-cache investigation.
+- **The context is configurable, and history is trimmed to fit** (Codex review of #67).
+  - `--llm-num-ctx` / `HIKARI_LLM_NUM_CTX` sets the context, default 8192.
+  - Before each request, the turn drops the oldest history until the estimated prompt fits `num_ctx − max_tokens`.
+    The system prompt and the current message are always kept.
+  - It drops two messages only for a verified user→assistant pair. A user message whose turn failed or was
+    interrupted has no stored reply, so it goes alone, and no kept reply loses its question (Codex review).
+  - The token estimate needs no tokenizer and runs high (~3.5 Latin characters per token, ~1.2 characters per token
+    for Devanagari and other scripts).
+  - Without this, Ollama would truncate an oversized prompt itself, keeping its start and end, without any error.
+
+## 2026-12-03 — Always-listening turns in the core; Ollama prompt-cache misses found (B)
+
+- **Always-listening (`pushToTalk: false`) now produces turns.** It follows research 03 §2: Silero VAD, then Smart
+  Turn v3.2 after 200 ms of silence (above 0.5 = the user is done), and a forced end after 1.5 s of silence.
+  - Both are small ONNX models, run with onnxruntime and our own code:
+    - `onnx-community/silero-vad`, MIT, 2.2 MB;
+    - `pipecat-ai/smart-turn-v3` → `smart-turn-v3.2-cpu.onnx`, BSD-2, 8.7 MB.
+  - Both are pinned and downloaded by `fetch_models.py`. The `silero-vad` PyPI package wasn't used, because it
+    requires torch even in ONNX mode.
+  - Smart Turn takes ~50 ms per check on this M2, not the ~12 ms its blog quotes, so detection runs off the event
+    loop.
+  - With mock engines or without the models, a loudness VAD with a 700 ms silence endpoint stands in.
+- **Her own voice through the mic:** the core estimates when her queued audio stops playing (from `tts.chunk`
+  `durationMs`, reset on barge-in or a new turn). Speech that started while she was playing becomes a turn only if
+  the app sent `barge_in` during it. In open-mic mode the app's local VAD does that when the user really talks over
+  her (DECISIONS M1, A). Otherwise the speech is dropped as echo and logged.
+- **Pauses mid-sentence:** if speech resumes while she is still thinking (no audio yet), the early reply is cancelled
+  without being written to history. Its audio is kept and joined to the rest of the sentence.
+  - Seen with the Hinglish clip: Smart Turn ended the turn after "यार,". The joined audio was then transcribed in
+    full: "यार कल मेरी meeting है मुझे reminder चाहिए".
+- **`state listening`** is sent when speech starts (not for speech treated as echo). `turn.start {reason: "vad"}`
+  starts the turn, and its latency marks include the silence the core waited for.
+- **Hima-ASR fix:** on an English transcript of a VAD-cut clip, Hima wrote "Hikari" in Tamil letters
+  ("hi சொல்லi"). Forcing `<english native>` gave the same output, so words in non-Latin scripts are now dropped from
+  English-tagged transcripts.
+- **Verified:**
+  - 69 tests, including the detector state machine, open-mic turns through the hub, the echo guard both ways,
+    joining a cut-off turn, resampling, and the fetch-script pins.
+  - Real core with Silero + Smart Turn, fed open-mic WAVs at real-time pace: English, Hindi and Hinglish. The turn
+    ended 85–106 ms after the clip's end, and the transcripts were correct.
+  - **Not verified:** a real voice in the app's open-mic mode (`VITE_MIC_MODE=open pnpm dev`).
+  - **Smart Turn preprocessing corrected** (Codex review). Audio under 8 s was padded at the end, while Smart Turn's
+    reference pads at the start, so the latest audio ends the window. With that, almost every cut point of the `say`
+    clips scored as finished (0.6–0.98).
+  - With the reference padding, complete English and Hindi clips score 0.91–0.99, and most mid-sentence cuts score
+    0.01–0.41.
+  - The complete Hinglish clip scores 0.11, so it waits for the 1.5 s forced end. These are synthetic voices; real
+    speech decides.
+  - **Hinglish turn-taking fix (#74, #88):** a weak Smart Turn score (0.05–0.5) now ends the turn after 500 ms of
+    silence instead of 1.5 s, but only when STT heard Hinglish in the user's previous turn. Score alone can't be used:
+    unfinished speech in any language also scores 0.01–0.41. The character's `defaultLanguage` is not used either
+    (every pack sets it to `hinglish`; it is the reply language, not what the user speaks), and there is no extra STT
+    pass per pause. Measured with `scripts/bench_turn_end.py` on macOS `say` clips (Samantha/Lekha/Rishi), turn-end
+    delay in ms, main → this change: English complete 224 → 224, cut-off 1504 → 1504; Hindi complete 224 → 224,
+    cut-off 1504 → 1504; Hinglish complete "Yaar kal meri meeting hai…" 1504 → 512, "Aaj ka plan kya hai?" 224 → 224;
+    Hinglish cut-off "…mujhe" 1504 → 1504, "Aaj ka plan" 224 → 224 (Smart Turn already calls that one complete; not
+    changed here). Synthetic voices; real recordings still welcome.
+- **Found: Ollama's prompt cache misses often with `qwen3.5:4b`.** A production-sized prompt (persona plus 12
+  exchanges, ~1,450 tokens) takes 75–210 ms to process on a cache hit, and **2.5–5.6 s on a miss**.
+  - Misses happened in about half the turns, even for an identical prompt. With an 880-token prompt (no history),
+    every turn after warmup hit.
+  - So the latency figures in the 2026-12-02 entry are cache-hit figures. A miss adds 2–5 s to the first token.
+  - Likely factors, unconfirmed:
+    - qwen3.5's hybrid architecture, where some layers carry a running state the MLX runner may not always reuse;
+    - Ollama 0.40.19's cache management;
+    - memory pressure on a 16 GB Mac.
+  - This needs its own investigation: a smaller prompt or history, another local model, or an Ollama setting.
+
+## 2026-12-02 — M1 latency: ~1.0–1.4 s in core (optimistic, see 2026-12-03), Hima-ASR is the default STT (B)
+
+- **Benchmark:** `scripts/bench_pipeline.py` runs the real turn pipeline in-process with the same engines and flags as
+  `hikari-core`. It times each stage: STT, LLM first token, first sentence, first chunk, and **in core**, which is
+  the first chunk plus its leading silence. It also reports **audible**: in core plus the app's output latency
+  (`--output-latency-ms`).
+  - The default output latency is 160 ms, measured with Bluetooth on an M2 (PLAN, avsync). Codex's review pointed
+    out that comparing the in-core time alone with the 1.2 s target gave a misleading pass.
+  - Voice clips come from macOS `say`, so it works on any Mac.
+- **Results:** M2 16 GB, median of 3 runs.
+  - Prompts are production-sized: persona hiyori plus 12 earlier exchanges. Codex's review pointed out that an
+    empty prompt understated the LLM's time; the benchmark now uses `--character` and `--history`.
+  - voice push-to-talk turns: **4.5–6.5 s → 0.99–1.20 s in core**;
+  - text turns: **3.5–4.5 s → 0.82–1.10 s in core**.
+  - Ollama's prompt cache keeps the long prefix cheap: the first token arrives 0.1–0.35 s after the end of input.
+  - Other runs the same day measured 1.0–1.4 s in core. The Mac was also running other apps, so runs vary by a few
+    hundred ms.
+  - **With the 160 ms Bluetooth output latency, it's 0.98–1.36 s until the user hears her. Two of five cases meet
+    1.2 s, so the target is not met end to end yet.** Always-listening will also add the VAD and turn-detection
+    wait.
+- **STT handles long utterances:** utterances over 30 s are split at the quietest point near each 30 s boundary
+  (`audio.split_windows`), transcribed piece by piece, and joined. The core keeps up to 60 s of push-to-talk audio.
+  The first version of the one-pass Whisper path, and of Hima, kept only the last 30 s (Codex review).
+- **Hima-ASR is the default STT (`--stt hima`), approved by the user on 2026-12-02.**
+  - Speed: 0.15–0.19 s per utterance, against 1.4 s for Whisper.
+  - Hindi is exact on the test clip. Hinglish is better than Whisper: English words stay in Latin letters
+    ("मुझे reminder चाहिए"), where Whisper wrote "मुझी रिमाइंदर".
+  - English is good, except it misreads the name ("Hikari" → "harikari"). Output is lowercase with no punctuation.
+  - The engine encodes once and lets the model write its own language tag. When that tag is Hindi, it re-runs only
+    the decoder in Hindi "mixed" style.
+  - **Model code is vendored, not downloaded at runtime.** The model repo's `hima_mlx.py` (revision `d29cb7b`,
+    Apache-2.0) was read line by line. A trimmed copy lives in `core/hikari_core/engines/vendor/`, with its LICENSE
+    and NOTICE. It drops `convert()` (torch) and the decision head, which `exec`s another file from the model folder.
+  - Weights are pinned to that revision, and the core downloads only the 8 files the loader reads.
+  - New dependency: `mlx-lm`, for its Gemma 3 decoder.
+  - The text decoder is a Gemma Model Derivative, so the **Gemma Terms of Use and Prohibited Use Policy must be
+    passed on to users** in the app's About/EULA before release (docs/LICENSES.md, M8).
+  - 4-bit and 8-bit gave the same text at the same speed, so 4-bit (379 MB) is the default.
+  - `--stt whisper` keeps Whisper for languages Hima doesn't cover. Whisper is also the fallback when `mlx-lm` is
+    missing.
+- **The opener rule follows the reply's language.** With English-only examples, Hindi replies started in English
+  ("oh, good morning!"). The rule now gives examples in English, Hindi and Hinglish.
+- **What changed earlier on this branch, and what each change saved:**
+  1. **Whisper: one encoder pass instead of two (−1.3 s).** `mlx_whisper.transcribe()` encodes the 30 s window
+     once to detect the language and again to decode. The core now calls `decoding.decode` once, with language
+     detection inside that pass. The text is identical on the test clips: 2.7 s → 1.4 s.
+  2. **Kokoro's leading silence is trimmed (−0.3 s audible).** Each chunk starts with ~0.3 s of silence and ends with
+     more. `trim_silence` keeps 30 ms in front and 120 ms behind, and shifts the phoneme timings to match. This also
+     tightens the gaps between sentences.
+  3. **The first chunk is shorter (−0.1–0.3 s).** The first chunk of a reply may end at a comma after 10 characters,
+     or at a word break after 48. The prompt asks for a short opening reaction ("Oh, nice!").
+  4. **Ollama's prompt cache is primed (first turn).** At warmup and on every `character.select`, the core processes
+     the system prompt once, with a single output token. The first reply after start-up or a character switch no
+     longer pays ~1–3 s for the prompt.
+  5. **Ollama context set to `num_ctx` 8192.** Ollama's default for `qwen3.5:4b` is 64k, which costs memory for
+     nothing.
+- **Tried and rejected:**
+  - **Short-context Whisper:** encoding only the real audio length, like whisper.cpp's `audio_ctx`, took ~0.25 s
+    instead of 1.4 s. Large-v3-turbo then loops on repeats and misreads names ("Hickory").
+  - **fp16 Whisper:** only ~0.1 s faster, for 1.6 GB.
+  - **Kokoro on MPS:** much slower, because it competes with Ollama for the GPU.
+  - **`qwen3.5:4b-q4_K_M`:** the research's tag. Ollama runs it with llama.cpp, which reprocessed the prompt on every
+    turn (1.7–2.2 s) at about the same 18 tok/s. The default `qwen3.5:4b` (nvfp4, MLX runner) stays.
+  - **Fewer CPU threads for Kokoro:** no measurable change.
+- **What's left:**
+  - **The local LLM, ~18 tok/s on an M2,** is now the largest stage. The first sentence takes ~0.3 s after the first
+    token. A cloud provider (`--llm-provider groq`, already supported) wasn't measured because it needs the user's
+    API key.
+  - **Romanised Hinglish replies** go through Kokoro's English front end, so the Hindi words sound anglicised. This
+    is a quality issue, not latency.
+  - **VAD and smart-turn** for always-listening mode.
+
+## 2026-12-01 — Core M0 (B): first real turn, model picks, no schema change
+
+- **Stack as planned:** Python 3.12 + uv + FastAPI/uvicorn in `core/`. Pydantic models are generated from
+  `protocol.schema.json` by `scripts/gen_protocol.py` (datamodel-code-generator). A test fails if the models are
+  out of date. `uv run hikari-core` serves `ws://127.0.0.1:8765/ws` and replaces the fake core.
+  `--engines mock` is the PLAN's "mock server": the same pipeline with fake models, used by tests and CI.
+- **Model picks for M0.** These are the licensed, reproducible versions of the research picks. The user asked for
+  "whatever is best", given that custom voices are trained on Kaggle GPUs.
+  - **STT: mlx-whisper + `whisper-large-v3-turbo-q4`.** This is the research fallback. Hima-ASR becomes the primary
+    STT in M1.
+    - The `-4bit` repo named in research 03 ships `model.safetensors`, which mlx-whisper 0.4 can't load.
+      `-q4` (`weights.npz`, 0.46 GB) is the same model.
+  - **LLM: Ollama `qwen3.5:4b`** (the Lite pick) through our own httpx adapter.
+    - It uses native `/api/chat` with `think: false`.
+    - The same module has an OpenAI-compatible adapter for Groq, Cerebras, OpenRouter, OpenAI and local servers.
+      Keys come from `HIKARI_KEY_<PROVIDER>`, as proposed in the M4 entry.
+  - **TTS: Kokoro-82M** (Apache-2.0; English via misaki, Hindi via espeak-ng).
+    - **Not Hima TTS,** which still has no licence.
+    - Kokoro predicts a duration for every phoneme. The core turns these into exact `phonemes` timings
+      (`phonemeSource: "tts"`), and maps misaki's single-letter diphthongs to the IPA that `phonemeMap.ts` reads.
+      Lip sync therefore needs no aligner for this engine.
+    - macOS `say` is the zero-download fallback; with it, the lips follow loudness.
+  - **Custom voices:** TTS is an engine interface (`core/hikari_core/engines/`). Checkpoints trained off-device, such
+    as Kaggle fine-tunes or Hima adapters, will load by path as another engine, with a manifest in `voices/` (M6).
+    Engines without timings will use the M1 aligner.
+- **Gestures and expressions come from cue tags written by the LLM.**
+  - Syntax: `[emotion]`, `[emotion:0.7]` or `<gesture>`. The prompt lists only protocol enums.
+  - A streaming parser removes the tags from the spoken text and from `llm.token`. It also removes `<think>` blocks
+    and `*stage directions*`, and maps common synonyms ("smile" → joy, "blush" → shy).
+  - Each cue is sent as `avatar.emotion {seq}` or `avatar.gesture {seq, atMs}`, placed by its character offset inside
+    the sentence, before that sentence's `tts.chunk`.
+  - This is the simple M0 version of B's M3 emotion engine.
+- **Turn behaviour (A, please review):**
+  - Each finished sentence goes to TTS while the LLM keeps streaming. The first chunk may also end at a comma, so it
+    starts sooner.
+  - A new turn, a push-to-talk press during a reply, or `barge_in` cancels the running turn. The core first sends
+    `tts.end {reason: "barge_in"}` for the old turnId, so the app never mixes turns.
+  - History keeps only what was heard, worked out from `playedUntilSeq`/`playedMsInSeq`.
+  - The core sends `state` `thinking` → `speaking` → `idle`.
+  - Replies go to every `ui` client and to the client that started the turn.
+  - A small per-request reminder ("reply in Hindi, in Devanagari") keeps the 4B model in the user's language. It is
+    not stored in the history.
+- **Not yet:**
+  - Always-listening audio is ignored until Silero VAD (M1).
+  - `memory.query` returns an empty `memory.results`, and upsert/delete return `error memory.*_failed` (M5).
+  - Voice Lab returns `error voice_lab.not_implemented` (M6).
+  - `settings.update` still needs the protocol change proposed on 2026-11-26.
+- **Measured** (M2 16 GB, warm models):
+  - Whisper takes 2.3–2.8 s for a 2 s utterance, because it always encodes a 30 s window. fp16 turbo saves about
+    0.5 s.
+  - Ollama's first token takes 0.6–2.2 s, and a Kokoro sentence 0.3–1.5 s on CPU while the LLM runs. MPS is faster
+    in isolation, but competes with Ollama for the GPU.
+  - **First audio arrives after ≈ 4–6 s for voice and 3.5–4.5 s for text,** far above the 1.2 s target. This is the
+    focus of M1 (Hima-ASR or streaming STT, smart-turn, `bench_pipeline.py`, cloud LLM for Standard).
+- **Verified:**
+  - 43 pytest tests. These include every emitted frame checked against the schema with jsonschema, and the real
+    protocol console (`--say` and `--wav`) against the mock core.
+  - The console against the real engines: English, Hinglish and Hindi text turns, and a voice turn from a `say`
+    WAV. Whisper heard "Hi Hikari! How are you today?" correctly.
+  - The app: `pnpm dev` connected (`hello`, `character.select` for Hiyori). The bundled Hikari.app then showed a
+    core reply with captions sentence by sentence, mouth movement and an emotion change.
+  - **Not verified:** a real ⌥Space push-to-talk turn spoken into the mic (needs a person), and how the audio
+    sounds.
+
 ## 2026-11-29 — App icon redrawn for macOS 26 (A)
 
 - **Why:** System Settings (Privacy & Security lists), Finder and the Dock on macOS 26 showed Hikari's icon shrunk onto a grey rounded plate. Tahoe does that to any legacy `.icns` that isn't an opaque squircle on Apple's grid; the glass tile was ~99 % opaque (alpha 253) and its corners were rounder than the system shape.
@@ -339,3 +927,14 @@ The default packs now include MOC3 rigs and texture atlases based on the officia
 - **Measured** (release build, M2, screen locked, app + WebKit processes over 30 s): **1.0 %** of a core, against 17.9–28.1 % before. Log line: `presence: locked=true display_asleep=false → stage renders: false`.
 - **Open:** the 30 fps idle cost while someone is at the Mac is unchanged; the cheaper-rendering ideas from the M8 entry (no MSAA on Live2D, lower idle resolution) still need an eye test before adoption.
 - **Idle with the screen unlocked, re-measured with the GPU process included** (release, M2, Reze, fresh launch, 25 s settle, then 30 × 1 s samples of the app plus every WebKit process; WebKit idles at 0 % with Hikari quit, so the sum is Hikari's own): **32.6 %** now (web content 21.8, GPU 18.7, app 6.3; the hidden panel windows 0.0). The build just before M3 (66f5bb0) measures **38.5 %** the same way (21.2 / 15.7 / 8.0, plus one more web-content process), so the M3 animation layers did not add cost. M8's 17.9 % left out WebKit's GPU process, which is part of Hikari's cost. The 30 fps idle tier stays a product choice; getting near 3 % needs a native renderer or a visual trade-off.
+
+## 2026-12-03 — Website moved to hikari-ai-companion.vercel.app (A)
+
+- The original Vercel account was blocked, so the site now deploys from the `hikari` project (root `website/`) in a second Vercel account. Its generated name was `hikari-puce.vercel.app`; it is now also served at **`https://hikari-ai-companion.vercel.app`**, which the README and the GitHub repo's website link use. `hikari-companion.vercel.app` no longer updates.
+- The old project's "Vercel – website" check fails with "Account is blocked" on every PR until that project is disconnected from the repo in the old account.
+
+## 2026-12-10 — Her profile picture (DP) is a Settings choice (A)
+
+- **What:** Settings → General → Profile picture. "Choose…" picks a PNG, JPEG or WebP (≤ 10 MB); "Reset" goes back to the active pack's `avatar.webp`, which is also the default. Chat (header and empty state) and Memories (the active character's avatar) show it. The tray has no avatar (it's the app icon), so nothing changes there; Studio's character list keeps each pack's own portrait, since those identify packs.
+- **Storage:** `src-tauri/src/profile_photo.rs` copies the picked image into the app config dir as `profile-photo-<ms>.<ext>` (older ones deleted), so moving the original doesn't break it. `settings.json` records the name (`profilePhoto`); `model.ts` and the Rust side accept only that exact pattern, so a hand-edited settings file can't make the app read another path. Windows read the bytes over IPC (`profile_photo_read`) and show a blob URL, which keeps the asset-protocol scope limited to character packs. Other windows follow `settings://changed`.
+- **"Use as WhatsApp DP":** runs `uv --directory <repo>/core run hikari-bridge --set-whatsapp-photo <image>` (the bridge from #97) with the stored photo, or with the active pack's `characters/<id>/avatar.webp` when none is set. The bridge isn't bundled, so this works only from a source checkout (dev builds find `core/` next to the crate) or with `HIKARI_CORE_DIR`; PATH gets `~/.local/bin`, `~/.cargo/bin` and Homebrew added, so uv and ffmpeg are found when the app is opened from Finder. The bridge's own error line (e.g. missing `HIKARI_WHATSAPP_APP_ID`) is shown as a toast. A plain `std::process::Command` was used rather than a shell-plugin scope, because the command needs a resolved repo path and no other window should be able to run it.

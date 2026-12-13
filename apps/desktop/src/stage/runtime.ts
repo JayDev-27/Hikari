@@ -349,11 +349,16 @@ export class StageRuntime {
           if (this.playback.isPlaying) this.bargeIn("ui");
           void this.voice.pttDown().then(() => this.syncMic());
         } else {
-          this.voice.pttUp();
+          const started = this.voice.pttUp();
           this.syncMic();
+          if (!started) {
+            this.avatar?.setState("idle");
+            useStage.getState().setState("idle");
+          } else {
+            this.avatar?.setState("thinking");
+            useStage.getState().setState("thinking");
+          }
         }
-        this.avatar?.setState(e.payload.pressed ? "listening" : "thinking");
-        useStage.getState().setState(e.payload.pressed ? "listening" : "thinking");
         if (!e.payload.pressed && !this.core.connected) {
           // Dev: with no core running, releasing PTT plays the mock turn.
           setTimeout(() => this.playMock(), 300);

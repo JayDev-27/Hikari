@@ -1,7 +1,20 @@
-import { describe, expect, it } from "vitest";
-import type { CharacterPack } from "../avatar/characters";
-import type { CharacterJson } from "../avatar/characters";
-import { characterHue, groupPacks, initials, languageName, moveLabel, parseModelInfo, parseMotionId, personaSection, previewMoves, type ModelInfo } from "./format";
+import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_CHARACTER, type CharacterJson, type CharacterPack } from "../avatar/characters";
+import {
+  characterHue,
+  groupPacks,
+  initials,
+  languageName,
+  moveLabel,
+  packsAfterRemove,
+  parseModelInfo,
+  parseMotionId,
+  personaSection,
+  previewMoves,
+  removeUserPackFlow,
+  resolveActiveAfterRemove,
+  type ModelInfo,
+} from "./format";
 
 const pack = (over: Partial<CharacterPack>): CharacterPack => ({
   id: "x", displayName: "X", renderer: "iki", modelPath: "m.iki", source: "builtin", modelUrl: "/m.iki", personaText: "",
@@ -106,5 +119,357 @@ describe("Moves each character can really perform", () => {
   it("reads a Live2D model3.json", () => {
     const info = parseModelInfo("live2d", JSON.stringify({ FileReferences: { Motions: { TapBody: [{ File: "m/a.motion3.json" }] } } }));
     expect(info.motions).toEqual({ TapBody: ["m/a.motion3.json"] });
+  });
+});
+
+describe("Character pack deletion resolution and sync", () => {
+  it("keeps the active character and skips stage sync when deleting an inactive pack", () => {
+    const remaining = [pack({ id: "hiyori" }), pack({ id: "makima" })];
+    expect(resolveActiveAfterRemove("custom-vrm", "makima", remaining)).toEqual({
+      activeId: "makima",
+      syncStage: false,
+    });
+  });
+
+  it("still requests stage sync when deleting an active override restores the built-in pack under the same ID", () => {
+    const remaining = [pack({ id: "hiyori" }), pack({ id: "reze", source: "builtin", importSlot: true })];
+    expect(resolveActiveAfterRemove("reze", "reze", remaining)).toEqual({
+      activeId: "reze",
+      syncStage: true,
+    });
+  });
+
+  it("falls back to DEFAULT_CHARACTER (or first remaining pack) when deleting an active standalone import", () => {
+    expect(
+      resolveActiveAfterRemove("custom-vrm", "custom-vrm", [pack({ id: "makima" }), pack({ id: DEFAULT_CHARACTER })]),
+    ).toEqual({ activeId: DEFAULT_CHARACTER, syncStage: true });
+
+    expect(resolveActiveAfterRemove("custom-vrm", "custom-vrm", [pack({ id: "makima" })])).toEqual({
+      activeId: "makima",
+      syncStage: true,
+    });
+
+    expect(resolveActiveAfterRemove("custom-vrm", "custom-vrm", [])).toEqual({
+      activeId: DEFAULT_CHARACTER,
+      syncStage: true,
+    });
+  });
+
+  it("reconstructs the pack list when refreshing fails after deletion", () => {
+    const builtinReze = pack({ id: "reze", source: "builtin", importSlot: true });
+    const userReze = pack({ id: "reze", source: "user", imported: true, importSlot: false });
+    const hiyori = pack({ id: "hiyori" });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+
+    expect(packsAfterRemove([hiyori, userReze, custom], "reze", [hiyori, builtinReze])).toEqual([
+      hiyori,
+      builtinReze,
+      custom,
+    ]);
+    expect(packsAfterRemove([hiyori, userReze, custom], "custom-vrm", [hiyori, builtinReze])).toEqual([
+      hiyori,
+      userReze,
+    ]);
+  });
+
+  it("switches persisted active character and syncs stage when deleting an active standalone import", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+    let active = "custom-vrm";
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => [hiyori]),
+      builtinPacks: () => [hiyori],
+      currentPacks: () => [hiyori, custom],
+      setPacks: vi.fn(),
+      getActiveId: () => active,
+      setActiveId: (id) => {
+        active = id;
+      },
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: DEFAULT_CHARACTER,
+      syncedStage: true,
+      refreshFailed: false,
+      stageSyncFailed: false,
+    });
+    expect(active).toBe(DEFAULT_CHARACTER);
+    expect(syncStage).toHaveBeenCalledExactlyOnceWith(DEFAULT_CHARACTER);
+  });
+
+  it("leaves the active character untouched and skips stage sync when deleting an inactive pack", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+    const setActiveId = vi.fn();
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => [hiyori]),
+      builtinPacks: () => [hiyori],
+      currentPacks: () => [hiyori, custom],
+      setPacks: vi.fn(),
+      getActiveId: () => DEFAULT_CHARACTER,
+      setActiveId,
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: DEFAULT_CHARACTER,
+      syncedStage: false,
+      refreshFailed: false,
+      stageSyncFailed: false,
+    });
+    expect(setActiveId).not.toHaveBeenCalled();
+    expect(syncStage).not.toHaveBeenCalled();
+  });
+
+  it("triggers stage synchronization when deleting an active override even though the character ID is unchanged", async () => {
+    const builtinReze = pack({ id: "reze", source: "builtin", importSlot: true });
+    const userReze = pack({ id: "reze", source: "user", imported: true, importSlot: false });
+    let active = "reze";
+    const setActiveId = vi.fn((id: string) => {
+      active = id;
+    });
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("reze", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => [builtinReze]),
+      builtinPacks: () => [builtinReze],
+      currentPacks: () => [userReze],
+      setPacks: vi.fn(),
+      getActiveId: () => active,
+      setActiveId,
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: "reze",
+      syncedStage: true,
+      refreshFailed: false,
+      stageSyncFailed: false,
+    });
+    expect(setActiveId).toHaveBeenCalledExactlyOnceWith("reze");
+    expect(syncStage).toHaveBeenCalledExactlyOnceWith("reze");
+  });
+
+  it("skips stage synchronization outside Tauri while still updating the active fallback ID", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+    let active = "custom-vrm";
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => [hiyori]),
+      builtinPacks: () => [hiyori],
+      currentPacks: () => [hiyori, custom],
+      setPacks: vi.fn(),
+      getActiveId: () => active,
+      setActiveId: (id) => {
+        active = id;
+      },
+      isTauri: () => false,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: DEFAULT_CHARACTER,
+      syncedStage: false,
+      refreshFailed: false,
+      stageSyncFailed: false,
+    });
+    expect(active).toBe(DEFAULT_CHARACTER);
+    expect(syncStage).not.toHaveBeenCalled();
+  });
+
+  it("aborts without mutating state when deletePack fails", async () => {
+    const err = new Error("permission denied");
+    const refreshPacks = vi.fn(async () => []);
+    const setActiveId = vi.fn();
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {
+        throw err;
+      }),
+      refreshPacks,
+      builtinPacks: () => [],
+      currentPacks: () => [],
+      setPacks: vi.fn(),
+      getActiveId: () => "custom-vrm",
+      setActiveId,
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({ status: "delete_failed", error: err });
+    expect(refreshPacks).not.toHaveBeenCalled();
+    expect(setActiveId).not.toHaveBeenCalled();
+    expect(syncStage).not.toHaveBeenCalled();
+  });
+
+  it("recovers pack list, preserves other imports, and syncs stage when strict refresh fails after deleting an active standalone import", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+    const otherCustom = pack({ id: "other-vrm", source: "user", imported: true });
+    const emptySlot = pack({ id: "reze", importSlot: true, modelPath: null, modelUrl: null });
+    const refreshErr = new Error("ipc timeout");
+    let packsState = [hiyori, custom, otherCustom, emptySlot];
+    let active = "custom-vrm";
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => {
+        throw refreshErr;
+      }),
+      builtinPacks: () => [hiyori, emptySlot],
+      currentPacks: () => packsState,
+      setPacks: (next) => {
+        packsState = next;
+      },
+      getActiveId: () => active,
+      setActiveId: (id) => {
+        active = id;
+      },
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: DEFAULT_CHARACTER,
+      syncedStage: true,
+      refreshFailed: true,
+      refreshError: refreshErr,
+      stageSyncFailed: false,
+    });
+    expect(packsState).toEqual([hiyori, otherCustom, emptySlot]);
+    expect(active).toBe(DEFAULT_CHARACTER);
+    expect(syncStage).toHaveBeenCalledExactlyOnceWith(DEFAULT_CHARACTER);
+  });
+
+  it("restores the built-in pack and syncs stage when strict refresh fails after deleting an active override", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const builtinReze = pack({ id: "reze", source: "builtin", importSlot: true });
+    const userReze = pack({ id: "reze", source: "user", imported: true, importSlot: false });
+    const otherCustom = pack({ id: "other-vrm", source: "user", imported: true });
+    const refreshErr = new Error("ipc timeout");
+    let packsState = [hiyori, userReze, otherCustom];
+    let active = "reze";
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("reze", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => {
+        throw refreshErr;
+      }),
+      builtinPacks: () => [hiyori, builtinReze],
+      currentPacks: () => packsState,
+      setPacks: (next) => {
+        packsState = next;
+      },
+      getActiveId: () => active,
+      setActiveId: (id) => {
+        active = id;
+      },
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: "reze",
+      syncedStage: true,
+      refreshFailed: true,
+      refreshError: refreshErr,
+      stageSyncFailed: false,
+    });
+    expect(packsState).toEqual([hiyori, builtinReze, otherCustom]);
+    expect(active).toBe("reze");
+    expect(syncStage).toHaveBeenCalledExactlyOnceWith("reze");
+  });
+
+  it("keeps the active character untouched and preserves other imports when strict refresh fails after deleting an inactive pack", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const custom = pack({ id: "custom-vrm", source: "user", imported: true });
+    const otherCustom = pack({ id: "other-vrm", source: "user", imported: true });
+    const refreshErr = new Error("ipc timeout");
+    let packsState = [hiyori, custom, otherCustom];
+    const setActiveId = vi.fn();
+    const syncStage = vi.fn(async () => {});
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => {
+        throw refreshErr;
+      }),
+      builtinPacks: () => [hiyori],
+      currentPacks: () => packsState,
+      setPacks: (next) => {
+        packsState = next;
+      },
+      getActiveId: () => "other-vrm",
+      setActiveId,
+      isTauri: () => true,
+      syncStage,
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: "other-vrm",
+      syncedStage: false,
+      refreshFailed: true,
+      refreshError: refreshErr,
+      stageSyncFailed: false,
+    });
+    expect(packsState).toEqual([hiyori, otherCustom]);
+    expect(setActiveId).not.toHaveBeenCalled();
+    expect(syncStage).not.toHaveBeenCalled();
+  });
+
+  it("reports stage sync failures separately without reverting the persisted fallback ID", async () => {
+    const hiyori = pack({ id: DEFAULT_CHARACTER });
+    const stageErr = new Error("stage window closed");
+    let active = "custom-vrm";
+
+    const outcome = await removeUserPackFlow("custom-vrm", {
+      deletePack: vi.fn(async () => {}),
+      refreshPacks: vi.fn(async () => [hiyori]),
+      builtinPacks: () => [hiyori],
+      currentPacks: () => [hiyori],
+      setPacks: vi.fn(),
+      getActiveId: () => active,
+      setActiveId: (id) => {
+        active = id;
+      },
+      isTauri: () => true,
+      syncStage: vi.fn(async () => {
+        throw stageErr;
+      }),
+    });
+
+    expect(outcome).toEqual({
+      status: "ok",
+      activeId: DEFAULT_CHARACTER,
+      syncedStage: false,
+      refreshFailed: false,
+      stageSyncFailed: true,
+      stageError: stageErr,
+    });
+    expect(active).toBe(DEFAULT_CHARACTER);
   });
 });

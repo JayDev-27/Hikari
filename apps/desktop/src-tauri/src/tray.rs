@@ -115,10 +115,9 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>, show_in_dock: bool) -> tauri::Resul
         // Hikari's flower (black + alpha) as a macOS template image: the system tints
         // it for light/dark menu bars like other status items. Generated from the
         // same vector as the in-app mark by dev/make-tray-icon.sh.
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
+        .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
             "../icons/tray/tray-template@2x.png"
         ))?)
-        .icon_as_template(true)
         .tooltip("Hikari")
         .menu(&menu)
         .show_menu_on_left_click(true)

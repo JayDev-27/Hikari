@@ -1,4 +1,4 @@
-import type { CharacterPack } from "../avatar/characters";
+import { DEFAULT_CHARACTER, type CharacterPack } from "../avatar/characters";
 import { GESTURES, resolveGesture } from "../avatar/iki/gestures";
 
 /** One `## Heading` section of a persona.md (first paragraph), or "" when absent. */
@@ -189,4 +189,119 @@ export function parseModelInfo(renderer: CharacterPack["renderer"], text: string
   }
   const refs = (json.FileReferences as { Motions?: Record<string, { File: string }[]> } | undefined)?.Motions ?? {};
   return { motions: Object.fromEntries(Object.entries(refs).map(([g, list]) => [g, list.map((m) => m.File)])) };
+}
+
+export interface RemovalTarget {
+  activeId: string;
+  syncStage: boolean;
+}
+
+/**
+ * Determine which character should be active after removing a user pack and
+ * whether the desktop stage needs to reload.
+ */
+export function resolveActiveAfterRemove(
+  removedId: string,
+  activeId: string,
+  remainingPacks: readonly Pick<CharacterPack, "id">[],
+  fallbackId = DEFAULT_CHARACTER,
+): RemovalTarget {
+  if (removedId !== activeId) return { activeId, syncStage: false };
+  // Removing an override restores the built-in pack under the same ID, so the stage must still reload it.
+  if (remainingPacks.some((p) => p.id === removedId)) return { activeId: removedId, syncStage: true };
+  const nextId = remainingPacks.some((p) => p.id === fallbackId)
+    ? fallbackId
+    : (remainingPacks[0]?.id ?? fallbackId);
+  return { activeId: nextId, syncStage: true };
+}
+
+/**
+ * Reconstruct the pack list locally if refreshing from disk fails after a user pack is deleted.
+ * Restores any built-in pack with the same ID; otherwise removes the deleted standalone pack.
+ */
+export function packsAfterRemove(
+  currentPacks: readonly CharacterPack[],
+  removedId: string,
+  builtins: readonly CharacterPack[],
+): CharacterPack[] {
+  const builtin = builtins.find((b) => b.id === removedId);
+  return builtin
+    ? currentPacks.map((p) => (p.id === removedId ? builtin : p))
+    : currentPacks.filter((p) => p.id !== removedId);
+}
+
+export interface RemovePackDeps {
+  deletePack(id: string): Promise<void>;
+  refreshPacks(): Promise<CharacterPack[]>;
+  builtinPacks(): readonly CharacterPack[];
+  currentPacks(): readonly CharacterPack[];
+  setPacks(packs: CharacterPack[]): void;
+  getActiveId(): string;
+  setActiveId(id: string): void;
+  isTauri(): boolean;
+  syncStage(id: string): Promise<void>;
+}
+
+export type RemovePackResult =
+  | { status: "delete_failed"; error: unknown }
+  | {
+      status: "ok";
+      activeId: string;
+      syncedStage: boolean;
+      refreshFailed: boolean;
+      refreshError?: unknown;
+      stageSyncFailed: boolean;
+      stageError?: unknown;
+    };
+
+/**
+ * Remove a user pack, keep the Studio pack list and persisted active character valid,
+ * and synchronize the desktop stage when the deleted pack was active.
+ */
+export async function removeUserPackFlow(id: string, deps: RemovePackDeps): Promise<RemovePackResult> {
+  try {
+    await deps.deletePack(id);
+  } catch (error) {
+    return { status: "delete_failed", error };
+  }
+
+  let remaining: CharacterPack[];
+  let refreshFailed = false;
+  let refreshError: unknown;
+  try {
+    remaining = await deps.refreshPacks();
+  } catch (error) {
+    refreshFailed = true;
+    refreshError = error;
+    remaining = packsAfterRemove(deps.currentPacks(), id, deps.builtinPacks());
+    deps.setPacks(remaining);
+  }
+
+  const target = resolveActiveAfterRemove(id, deps.getActiveId(), remaining);
+  let syncedStage = false;
+  let stageSyncFailed = false;
+  let stageError: unknown;
+
+  if (target.syncStage) {
+    deps.setActiveId(target.activeId);
+    if (deps.isTauri()) {
+      try {
+        await deps.syncStage(target.activeId);
+        syncedStage = true;
+      } catch (error) {
+        stageSyncFailed = true;
+        stageError = error;
+      }
+    }
+  }
+
+  return {
+    status: "ok",
+    activeId: target.activeId,
+    syncedStage,
+    refreshFailed,
+    ...(refreshFailed ? { refreshError } : {}),
+    stageSyncFailed,
+    ...(stageSyncFailed ? { stageError } : {}),
+  };
 }
