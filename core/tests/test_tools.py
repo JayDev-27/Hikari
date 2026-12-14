@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 from fastapi.testclient import TestClient
@@ -319,3 +320,36 @@ def test_a_dropped_name_placeholder_leaves_no_dangling_comma():
     assert said_for(["Oh", ",", " nice", "! Well,", " sure", ",", "maybe."]) == "Oh, nice! Well, sure,maybe."
     assert said_for(["Oh, [joy] nice."]) == "Oh, nice."
     assert said_for(["It ends on a comma", ","]) == "It ends on a comma,"
+
+
+def test_her_own_turns_follow_the_conversation_language_not_the_instruction():
+    """A timer or check-in turn's text is an English instruction: it must not earn a Hinglish character the
+    English-only reminder (pipeline.language_hint)."""
+    from hikari_core.pipeline import Turn
+
+    async def emit(*_):
+        pass
+
+    seen: list[str] = []
+
+    class Recording(MockLLM):
+        async def stream(self, messages):
+            seen.append(messages[-1]["content"])
+            async for d in super().stream(messages):
+                yield d
+
+    instruction = "(Your 5 minute timer just went off: the time they asked for is up. Tell them now, in character.)"
+    engines = Engines(stt=None, llm=Recording(), tts=MockTTS())
+    msgs = [{"role": "system", "content": "You are Mao."}]
+    asyncio.run(
+        Turn(engines, emit, "t", msgs, default_language="hinglish", conversation_language="unknown").run_text(
+            instruction
+        )
+    )
+    asyncio.run(
+        Turn(engines, emit, "t", msgs, default_language="hinglish", conversation_language="hi").run_text(instruction)
+    )
+    asyncio.run(Turn(engines, emit, "t", msgs, default_language="hinglish").run_text("tell me a short joke please"))
+    assert "English only" not in seen[0] and "Reply in" not in seen[0]
+    assert "Reply in Hindi" in seen[1]
+    assert "English only" in seen[2]  # a user's own English still gets it

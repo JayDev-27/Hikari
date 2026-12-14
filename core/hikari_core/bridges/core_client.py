@@ -242,5 +242,9 @@ class CoreClient:
             raise CoreError("the core closed the connection mid-turn")
         # Prefer the spoken sentences (exactly what goes into her history); fall back to the written text if TTS
         # produced nothing (a TTS failure still leaves the LLM's words).
-        reply.text = " ".join(s.strip() for s in spoken if s.strip()) or "".join(written).strip()
+        said, wrote = " ".join(s.strip() for s in spoken if s.strip()), "".join(written).strip()
+        reply.text = said or wrote
+        # A turn that failed after its opening words ("Oh,") were spoken still has the rest in writing: send all of it.
+        if reply.reason == "error" and len(wrote) > len(said):
+            reply.text = wrote
         return reply

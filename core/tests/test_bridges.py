@@ -1023,3 +1023,24 @@ async def test_empty_character_never_queries_all_memories(core):
     ch = FakeChannel()
     await Relay(client).handle(ch, "chat", text="/memories")
     assert "Select a character" in ch.sent[-1] and "private memory" not in ch.sent[-1]
+
+
+async def test_a_turn_that_fails_after_its_opening_words_still_sends_the_written_reply(core):
+    """The first chunk can be just "Oh," (text/sentences.py): if the LLM then fails before the next sentence ends,
+    the phone still gets everything she wrote, not only the opening word."""
+    from hikari_core.engines.llm import LLMError
+
+    url, _, hub = core
+
+    class FailsMidSentence:
+        name, model = "failing", "x"
+
+        async def stream(self, messages):
+            for piece in ["Oh, ", "the timer is ", "already running ", "for you"]:
+                yield piece
+            raise LLMError("connection lost")
+
+    hub.engines.llm = FailsMidSentence()
+    reply = await CoreClient(url, timeout_s=20).ask_text("is my timer on?")
+    assert reply.reason == "error"
+    assert reply.text == "Oh, the timer is already running for you"

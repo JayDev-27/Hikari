@@ -49,8 +49,10 @@ def memory_note(remembered: list[str]) -> str:
 
 
 def language_hint(language: str, user_text: str, default_language: str | None = None) -> str | None:
-    if language == "en" and default_language not in ("hi", "hinglish"):
-        return None  # nothing pulls an English turn away from English: no reminder needed
+    if language == "en" and (default_language not in ("hi", "hinglish") or len(user_text.split()) < 3):
+        # Nothing pulls an English turn away from English, or it is too short to call ("hmm", "ok"): an unclear turn
+        # is the character's default language to decide (prompt.LANGUAGE_RULES).
+        return None
     if language == "hinglish" and has_devanagari(user_text):
         return LANGUAGE_HINTS["hinglish-devanagari"]
     return LANGUAGE_HINTS.get(language)
@@ -117,6 +119,7 @@ class Turn:
         actions: Callable[[str], Awaitable[list[str]]] | None = None,
         voice: str | None = None,
         default_language: str | None = None,
+        conversation_language: str | None = None,
     ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
@@ -134,6 +137,8 @@ class Turn:
         self.voice = voice
         # the character's default language (character.json): decides whether an English turn needs a reminder
         self.default_language = default_language
+        # set for her own turns (timers, check-ins): the language to keep, since their text is an instruction
+        self.conversation_language = conversation_language
         self.result = TurnResult()
         self.t0 = time.monotonic()
 
@@ -180,7 +185,10 @@ class Turn:
         user_lang = language or guess_language(user_text)
         # Small local models drift into English; a per-request reminder (not stored in history) keeps
         # the reply in the user's language.
-        hint = language_hint(user_lang, user_text, self.default_language)
+        # A turn she starts herself (a timer, a check-in) carries an English instruction, not the user's words: its
+        # language is the conversation's (server: the language the user last spoke), never guessed from the instruction.
+        hint_lang = self.conversation_language or user_lang
+        hint = language_hint(hint_lang, user_text, self.default_language)
         notes = [f"({hint})"] if hint else []
         # Remembered things go with this message only, like the hint: never into the cached system prompt or the
         # history, so the prompt prefix the LLM has cached stays the same (prompt.cache_window).

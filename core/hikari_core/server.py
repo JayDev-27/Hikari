@@ -588,6 +588,8 @@ class Hub:
                     actions=None if own else (lambda text, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid)),
                     voice=char.voice_id,
                     default_language=char.default_language,
+                    # her own turns follow the language the user last spoke ("unknown" = the character's default)
+                    conversation_language=(self.heard_language or "unknown") if own else None,
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)

@@ -173,6 +173,9 @@ class TestLanguageRules:
         # an English (or unset) default needs no reminder
         assert language_hint("en", "tell me a short joke", "en") is None
         assert language_hint("en", "tell me a short joke") is None
+        # too short to call: the character's default decides
+        assert language_hint("en", "hmm", "hinglish") is None
+        assert language_hint("en", "ok cool", "hi") is None
 
     def test_default_language_only_decides_unclear_turns(self):
         from hikari_core.prompt import system_prompt
