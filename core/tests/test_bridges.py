@@ -671,7 +671,8 @@ async def test_persona_lists_and_switches(core, tmp_path):
     assert switched == "Switched to Makima."
     assert hub.character.id == "makima" and "Control." in hub.character.persona
     assert "online" in status and "Makima" in status
-    assert reply == "hi" and "Control." in llm.calls[-1][0]["content"]  # her next turn uses the new persona
+    # her next turn uses the new persona (the echo LLM repeats the English reminder a Hinglish character gets)
+    assert reply.startswith("hi") and "Control." in llm.calls[-1][0]["content"]
 
 
 async def test_voice_command_overrides_per_chat(core):

@@ -2,6 +2,22 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-14 — English turns stay English; the opening reaction is its own chunk (B)
+
+- **Language:** a character's `defaultLanguage` became an unconditional "Reply in Hinglish" in the system prompt, right
+  after "reply in the language the user just used", and English turns had no per-turn reminder, so Hiyori answered
+  English in Hinglish ("Arre haan! I'll set a reminder"). The default now only decides unclear turns, and an English
+  turn gets an English-only reminder when the character's default is Hindi or Hinglish. The prompt's example
+  reactions are labelled by language.
+- **Latency:** the first chunk could only end at a comma after 10 characters, so "Oh, let's make something
+  delicious!" went to Kokoro whole (0.6–1.0 s on an M2 CPU while Ollama streams; up to ~3 s with other apps busy).
+  A one- or two-word reaction before a comma ("Oh," · "Arre haan," · "अरे,") is now a chunk of its own when the
+  sentence clearly goes on, and those words are warmed in the TTS cache. "Oh, nice!" stays whole.
+- **Measured** (`scripts/bench_pipeline.py --runs 3`, M2 with Spotify and Chrome running, Hiyori, 0 ms output
+  latency): first chunk 1.5–1.8 s in every case, against 1.2–4.4 s before; sentence → first chunk went from 0.3–3.3 s
+  to ~0 s. The bench now passes the character's `defaultLanguage` like the app does.
+- **Still open for 1.2 s:** the LLM, 1.0–1.3 s to the first token plus ~0.4 s to the first sentence end.
+
 ## 2026-12-10 — The stage recovers when WebKit drops its WebGL context (A's folder, found in B's whole-app test)
 
 In the whole-app test the stage turned into an opaque white box: the caption bubble still showed, but there was no

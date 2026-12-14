@@ -54,7 +54,18 @@ class SentenceSplitter:
             return m.end()
         if self.eager:
             for m in _SOFT.finditer(self.buf):
-                if m.start() >= FIRST_SOFT_MIN and m.end() < len(self.buf):
+                if m.end() >= len(self.buf):
+                    continue
+                # A one- or two-word opening reaction ("Oh," · "Aww," · "Arre haan," · "अरे,") is a chunk of its own:
+                # it is usually already cached (tts_cache.WARM_PHRASES), so her voice starts at once while the rest
+                # of the sentence is synthesised.
+                # Only when the sentence clearly goes on (two more words and no end yet): "Oh, nice!" stays whole.
+                reaction = (
+                    m.group(0).startswith(",")
+                    and self.buf[: m.start()].count(" ") <= 1
+                    and len(self.buf[m.end() :].split(" ")) >= 3
+                )
+                if m.start() >= FIRST_SOFT_MIN or reaction:
                     return m.end()
             if len(self.buf) > FIRST_MAX_CHARS:
                 i = self.buf.rfind(" ", 0, FIRST_MAX_CHARS)

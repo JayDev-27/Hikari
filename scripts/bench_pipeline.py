@@ -94,13 +94,21 @@ class Timed:
             self.calls.append(((s - self.t0) * 1000, (time.monotonic() - self.t0) * 1000))
 
 
+def default_language(character: str) -> str | None:
+    """The pack's defaultLanguage, which the app sends with character.select (it shapes the prompt and the hints)."""
+    if character == "none":
+        return None
+    return json.loads((REPO / "characters" / character / "character.json").read_text()).get("defaultLanguage")
+
+
 def prompt_messages(character: str, history: int, history_turns: int) -> list[dict[str, str]]:
     """System prompt + history shaped like Hub.start_turn's (it keeps the last 2 * history_turns messages)."""
-    persona, name = "", "Hikari"
+    persona, name, language = "", "Hikari", None
     if character != "none":
         persona = (REPO / "characters" / character / "persona.md").read_text()
         name = character.replace("-", " ").title()
-    msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt(persona, name)}]
+        language = default_language(character)
+    msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt(persona, name, language)}]
     for i in range(min(history, history_turns)):
         user, her = HISTORY[i % len(HISTORY)]
         msgs += [{"role": "user", "content": user}, {"role": "assistant", "content": her}]
@@ -115,7 +123,7 @@ def rolling_history(history: list[dict[str, str]], n: int, cap: int) -> list[dic
 
 
 async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audio, messages: list,
-                   context_budget: int | None = None) -> dict:
+                   context_budget: int | None = None, language: str | None = None) -> dict:
     events: list[tuple[float, str, dict]] = []
     t0 = time.monotonic()
 
@@ -126,7 +134,7 @@ async def run_case(engines, stt_t: Timed | None, tts_t: Timed, case: tuple, audi
         if t:
             t.t0, t.calls = t0, []
     # The same context budget Hub.start_turn gives a turn, so history is trimmed exactly as in the app.
-    turn = Turn(engines, emit, "bench", messages, context_budget=context_budget)
+    turn = Turn(engines, emit, "bench", messages, context_budget=context_budget, default_language=language)
     turn.t0 = t0
     if audio is not None:
         await turn.run_audio(audio[0], audio[1], "push_to_talk")
@@ -197,6 +205,7 @@ async def main() -> int:
     if llm_warm:
         await llm_warm()
     messages = prompt_messages(ours.character, ours.history, cfg.history_turns)
+    language = default_language(ours.character)
     prime = getattr(engines.llm, "prime", None)
     if prime:  # what the core does on character.select
         await prime(messages[0]["content"])
@@ -235,10 +244,10 @@ async def main() -> int:
 
     # One unmeasured pass per case first: Ollama and Kokoro have per-shape warm-up costs.
     for case, audio in cases:
-        await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget)
+        await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget, language)
     for i in range(ours.runs):
         for case, audio in cases:
-            r = await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget)
+            r = await run_case(engines, stt_t, tts_t, case, audio, await next_prompt(), budget, language)
             r["audible"] = r["in_core"] + ours.output_latency_ms if r["in_core"] is not None else None
             r["run"] = i
             rows.append(r)

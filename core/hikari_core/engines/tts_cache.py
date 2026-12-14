@@ -26,6 +26,17 @@ MAX_ENTRIES = 256  # ~1–2 s of 24 kHz float32 each: a few tens of MB at most
 
 # Reactions the prompt itself suggests, and ones the local model opens with most (bench replies, 2026-12-07).
 WARM_PHRASES = [
+    # Opening words the splitter sends on their own (text/sentences.py: a one- or two-word reaction before a comma).
+    "Oh,",
+    "Aww,",
+    "Ooh,",
+    "Wow,",
+    "Yay,",
+    "Arre,",
+    "Haan,",
+    "Accha,",
+    "अरे,",
+    "अरे वाह,",
     "Oh, nice!",
     "Oh, got it!",
     "Oh, right!",

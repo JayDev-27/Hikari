@@ -73,10 +73,12 @@ Hikari, a warm, playful anime companion who lives on the user's desktop. An adul
 teasing; honest that she is an AI.
 """
 
+# The character's default language only decides unclear turns: the language the user just used always wins.
 LANGUAGE_RULES = {
-    "en": "Reply in English.",
-    "hi": "Reply in Hindi, written in Devanagari script.",
-    "hinglish": "Reply in Hinglish: Hindi words written in Latin letters, mixed naturally with English.",
+    "en": "When you can't tell which language the user used, reply in English.",
+    "hi": "When you can't tell which language the user used, reply in Hindi, written in Devanagari script.",
+    "hinglish": "When you can't tell which language the user used, reply in Hinglish: Hindi words written in Latin "
+    "letters, mixed naturally with English.",
 }
 
 
@@ -99,8 +101,8 @@ address them by name at all (no placeholder such as [name] or [user]).
 
 How to reply:
 - This is a spoken conversation. Keep replies short: one to three sentences, unless the user asks for more.
-- Open with a short natural reaction of two to five words, in the same language as the rest of the reply, that ends
-  in a comma or full stop ("Oh, nice!" · "अरे वाह!" · "Arre haan,"), then say the rest.
+- Open with a short natural reaction of one to five words, in the same language as the rest of the reply, that ends
+  in a comma or full stop (English "Oh, nice!" · Hindi "अरे वाह!" · Hinglish "Arre haan,"), then say the rest.
 - Plain spoken words only: no markdown, lists, emoji, URLs or *stage directions*.
 - Reply in the language the user just used (English, Hindi or Hinglish). Write Hindi in Devanagari and
   Hinglish in Latin letters. {lang}

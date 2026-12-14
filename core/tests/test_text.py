@@ -66,7 +66,20 @@ class TestSentences:
     def test_eager_short_reaction_is_its_own_chunk(self):
         assert split_stream("Oh, nice! Let's go then.", eager=True) == ["Oh, nice!", "Let's go then."]
         first = split_stream("Hmm, let me think about that one, okay.", eager=True)[0]
-        assert first == "Hmm, let me think about that one,"
+        assert first == "Hmm,"
+        assert split_stream("Aww, you're cooking! Yum.", eager=True)[0] == "Aww, you're cooking!"
+
+    def test_eager_one_or_two_word_reaction_before_a_comma_is_its_own_chunk(self):
+        # The opening word is usually cached, so her voice starts while the rest is synthesised.
+        parts = split_stream("Oh, let's make something delicious!", eager=True)
+        assert parts == ["Oh,", "let's make something delicious!"]
+        assert split_stream("Arre haan, batao kaisi hai wo meeting?", eager=True)[0] == "Arre haan,"
+        assert split_stream("अरे, यह तो बहुत बढ़िया है।", eager=True)[0] == "अरे,"
+        # Three short words before the comma are not a reaction: wait for the soft minimum as before.
+        assert split_stream("So I think, maybe we go.", eager=True)[0] == "So I think,"
+        assert split_stream("I do, yes. Fine.", eager=True)[0] == "I do, yes."
+        # Only the first chunk is eager.
+        assert split_stream("Okay. Oh, and then.", eager=True) == ["Okay.", "Oh, and then."]
 
     def test_eager_never_cuts_inside_numbers(self):
         assert split_stream("That will be 10,000 rupees only. Ok.", eager=True) == [
@@ -148,3 +161,23 @@ class TestLanguage:
         assert guess_language("Hello, how are you?") == "en"
         assert guess_language("Aaj ka plan kya hai yaar?") == "hinglish"
         assert guess_language("123 !!") == "unknown"
+
+
+class TestLanguageRules:
+    def test_english_turns_get_an_english_reminder(self):
+        from hikari_core.pipeline import language_hint
+
+        hint = language_hint("en", "tell me a short joke", "hinglish")
+        assert hint and "English only" in hint and "Hinglish" in hint
+        assert language_hint("en", "tell me a short joke", "hi")
+        # an English (or unset) default needs no reminder
+        assert language_hint("en", "tell me a short joke", "en") is None
+        assert language_hint("en", "tell me a short joke") is None
+
+    def test_default_language_only_decides_unclear_turns(self):
+        from hikari_core.prompt import system_prompt
+
+        p = system_prompt("You are Hiyori.", "Hiyori", "hinglish")
+        assert "Reply in the language the user just used" in p
+        assert "When you can't tell which language the user used, reply in Hinglish" in p
+        assert "Hinglish in Latin letters. Reply in Hinglish" not in p

@@ -587,6 +587,7 @@ class Hub:
                     mood=(self.mood, char.id),
                     actions=None if own else (lambda text, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid)),
                     voice=char.voice_id,
+                    default_language=char.default_language,
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)

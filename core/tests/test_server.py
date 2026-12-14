@@ -263,7 +263,8 @@ def test_character_persona_and_history_reach_the_llm():
     assert "You are Mao" in system["content"] and "A cat girl." in system["content"]
     assert "Hinglish" in system["content"]
     assert rest[0] == {"role": "user", "content": "echo: First reply."}
-    assert rest[1] == {"role": "assistant", "content": "First reply."}
+    # the echo LLM repeats the English reminder Mao (default Hinglish) gets with an English turn
+    assert rest[1]["role"] == "assistant" and rest[1]["content"].startswith("First reply. (Reply in English only")
     # per-turn language reminder goes to the model, not into history
     assert rest[2]["content"].startswith("Kya haal hai yaar?") and "Hinglish" in rest[2]["content"]
 
