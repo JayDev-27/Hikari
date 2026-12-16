@@ -19,6 +19,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+BASH = shutil.which("bash") or "bash"  # resolved once: some tests run the script with a reduced PATH
+
+
 def write_executable(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(0o755)
@@ -82,7 +85,7 @@ esac
 
 def run_script(repo: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["bash", str(repo / "scripts" / "hikari-service.sh"), *args],
+        [BASH, str(repo / "scripts" / "hikari-service.sh"), *args],
         env=env,
         text=True,
         capture_output=True,
@@ -133,7 +136,8 @@ def test_install_writes_safe_plists_and_is_idempotent(tmp_path: Path) -> None:
 def test_install_requires_uv_and_restart_requires_install(tmp_path: Path) -> None:
     repo, _home, env = setup_fake_mac(tmp_path)
     env_without_uv = dict(env)
-    env_without_uv["PATH"] = str(Path(env["PATH"].split(os.pathsep)[0]).parent)
+    # system tools only (bash, dirname, …) and no uv: on Linux CI bash is not next to the fake bin directory
+    env_without_uv["PATH"] = os.pathsep.join(["/usr/bin", "/bin"])
     env_without_uv["HIKARI_UV"] = ""
 
     no_uv = run_script(repo, env_without_uv, "install")
