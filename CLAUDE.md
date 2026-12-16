@@ -28,6 +28,7 @@ Rust via rustup (`source ~/.cargo/env`). Python via [uv](https://docs.astral.sh/
 | Build an Iki character from a reference picture | see `docs/IKI.md` (scripts in `apps/desktop/dev/iki-pipeline/`, needs `IKI_REPO`) |
 | Run the core (B): STT → LLM → TTS on `ws://127.0.0.1:8765/ws` | `pnpm core` (= `cd core && uv run hikari-core`); `--engines say` (no Kokoro) · `--engines mock` (no models) · `--llm-provider groq` — see `core/README.md` |
 | Chat with her from your phone: WhatsApp (Cloud API webhook) / Telegram (long polling) (B) | `pnpm bridge` (= `cd core && uv run hikari-bridge`), core running; tokens + allowlists in `core/.env` (see `core/env.example`); setup in `core/README.md` "Messaging bridge" |
+| Run the core and phone bridge at login (macOS LaunchAgents, B) | `./scripts/hikari-service.sh install` (also `status`, `logs`, `restart`, `uninstall`); bridge reads `core/.env`, never the plists — see `core/README.md` "Run at login" |
 | Core tests / lint / generated models (B) | `cd core && uv run pytest` · `uv run ruff check .` · `uv run python ../scripts/gen_protocol.py [--check]` (Pydantic from the schema) |
 | Fake core for the app (dev stand-in, no models) | `pnpm -F desktop fake-core` (echoes your voice; `console --say` makes Hikari speak via macOS `say`) |
 | Talk to the core without the app (B) | `pnpm -F desktop console [--say "…" \| --wav f.wav]` — see `apps/desktop/dev/protocol-console/README.md` |

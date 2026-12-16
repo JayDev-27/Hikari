@@ -50,6 +50,25 @@ cache (~0.7 GB, about a minute), and `ollama pull`s the model when Ollama is the
 not running, the log, `GET /health` → `setup` (shown in the app's onboarding) and the error of a failed turn say how
 to fix it. `core/hikari_core/first_run.py` has the details.
 
+### Run at login
+
+On macOS, `scripts/hikari-service.sh` installs the core and the phone bridge as LaunchAgents
+(`com.hikari.core` and `com.hikari.bridge`), so both start at login and come back after a logout or reboot.
+The script needs [`uv`](https://docs.astral.sh/uv/) on your `PATH`.
+
+```bash
+./scripts/hikari-service.sh install    # write both plists and start them now
+./scripts/hikari-service.sh status     # show whether each service is running
+./scripts/hikari-service.sh logs       # follow both stdout and stderr logs
+./scripts/hikari-service.sh restart    # restart both services
+./scripts/hikari-service.sh uninstall  # stop both and remove the plists
+```
+
+The plists live in `~/Library/LaunchAgents/` and logs in `~/Library/Logs/Hikari/`. The script records the
+absolute paths of `uv` and this checkout at install time; re-run `install` after moving the repo or changing
+your `uv` install. `install` is safe to run again. Tokens are never copied into a plist: set up `core/.env`
+(see `core/env.example`) and the bridge reads it from the checkout at start-up.
+
 ### Without the models
 
 | Command | STT | LLM | TTS |
