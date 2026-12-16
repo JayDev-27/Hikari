@@ -136,8 +136,14 @@ def test_install_writes_safe_plists_and_is_idempotent(tmp_path: Path) -> None:
 def test_install_requires_uv_and_restart_requires_install(tmp_path: Path) -> None:
     repo, _home, env = setup_fake_mac(tmp_path)
     env_without_uv = dict(env)
-    # system tools only (bash, dirname, …) and no uv: on Linux CI bash is not next to the fake bin directory
-    env_without_uv["PATH"] = os.pathsep.join(["/usr/bin", "/bin"])
+    # the fakes (uname, launchctl, …) except uv, then system tools (dirname, …): no uv anywhere on PATH
+    fake_bin = Path(env["PATH"].split(os.pathsep)[0])
+    no_uv_bin = tmp_path / "bin-no-uv"
+    no_uv_bin.mkdir()
+    for tool in fake_bin.iterdir():
+        if tool.name != "uv":
+            (no_uv_bin / tool.name).symlink_to(tool)
+    env_without_uv["PATH"] = os.pathsep.join([str(no_uv_bin), "/usr/bin", "/bin"])
     env_without_uv["HIKARI_UV"] = ""
 
     no_uv = run_script(repo, env_without_uv, "install")
