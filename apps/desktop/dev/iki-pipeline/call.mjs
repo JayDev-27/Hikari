@@ -1,10 +1,12 @@
 // node call.mjs <server-cwd> <tool> <args.json | '{"json":1}'>   — one MCP tools/call against iki's server.
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
-const REPO = (await import("node:path")).resolve(process.env.IKI_REPO ?? "../iki") + "";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const REPO = resolve(process.env.IKI_REPO ?? "../iki");
 const req = createRequire(REPO + "/packages/mcp/package.json");
-const { Client } = await import(req.resolve("@modelcontextprotocol/sdk/client/index.js"));
-const { StdioClientTransport } = await import(req.resolve("@modelcontextprotocol/sdk/client/stdio.js"));
+const { Client } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/sdk/client/index.js")).href);
+const { StdioClientTransport } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/sdk/client/stdio.js")).href);
 const [cwd, tool, raw = "{}"] = process.argv.slice(2);
 const args = existsSync(raw) ? JSON.parse(readFileSync(raw, "utf8")) : JSON.parse(raw);
 const transport = new StdioClientTransport({ command: process.execPath, args: [REPO + "/packages/mcp/dist/cli.js"], cwd, stderr: "inherit" });

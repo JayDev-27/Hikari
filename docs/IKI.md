@@ -241,6 +241,57 @@ node apps/desktop/scripts/sync-packs.mjs
   The idle pose reached eye level about 20.24 s after connecting. A separate
   body-click capture also showed one raise, hold and return.
 
+## Clap for Makima, Reze and Rize
+
+Makima, Reze and Rize have a real palm-to-palm clap at chest height (`clap-reach` in
+`src/avatar/iki/gestures.ts`). The build starts from each character's existing rig and adds
+three clap parameters: `ParamClapReach` (both arms swing up to the chest), `ParamClapDepth`
+(forearm foreshortening while the hands rise) and `ParamClapPalm` (flat palm-side hand twins).
+The build scripts are in `apps/desktop/dev/iki-pipeline/`.
+
+- `clap-hand.mjs` cuts Cheng Xiaoshi's painted flat hand
+  (`characters/cheng-xiaoshi/source/clap-hand.png`), recolours it to the character's skin
+  tone and places it in each forearm's texture crop at the wrist row.
+- `palm-swap.mjs` adds the mirrored, wrist-bent palm twins (`ParamClapPalm`) with
+  `--handL/--handR`, `--startL/--startR` and `--pad`. It swaps the twins in near the top of
+  the rise, where the hands move fast enough that the change is not seen.
+- `pose-clap.mjs --flat` solves the two-bone arm chain so the centre of each flat palm meets
+  at the chosen chest point, extends both elbows to ±170° and adds the `ParamClapDepth`
+  warp. The sleeves stay on the original shoulder and elbow pivots.
+- `armpit-patch.mjs --gap` fills the shoulder gap the reach opens, behind the arm and in front
+  of the body. Its warp collapses at `ParamClapReach: 0` and grows from the torso side to full
+  size at `ParamClapReach: 1`, so the gap stays covered through the rise.
+
+Final measured values (render scale 1× = 1100×4096 canvas):
+
+| Character | contactY | sep | wristDeg | pad | startL / startR | armpit R (box, yArm/yTorso, colour) | armpit L (box, yArm/yTorso, colour) |
+|---|---:|---:|---:|---:|---|---|---|
+| Makima | 920 | 80 | 50° | 320 | 992 / 990 | `100,640,350,400`, 890/940, `232,220,205` | `650,640,350,400`, 895/945, `232,220,205` |
+| Reze | 940 | 84 | 70° | 360 | 938 / 947 | `230,620,200,220`, 742/726, auto skin | `670,620,200,220`, 744/728, auto skin |
+| Rize | 930 | 72 | 68° | 360 | 1025 / 1050 | `240,635,178,320`, 706/750, `161,158,168` | `640,635,180,320`, 714/760, `169,165,174` |
+
+For each character, the build ran on a copy of the base `.iki`: `clap-hand.mjs` for L and R,
+`palm-swap.mjs` with `ParamClapPalm`, `pose-clap.mjs --flat`, a `render_poses` contact crop,
+then `armpit-patch.mjs ... --param=ParamClapReach --near=0 --far=1 --id=armpit_clap_<side> --gap`
+for each side. The finished model was copied to `characters/<id>/model/<Name>.iki`.
+
+In the app, `resolveGesture` returns `clap-reach` for rigs that declare those three clap
+parameters, so Character Studio shows the Clap chip for all three. `gestures.ts` holds
+`ParamClapReach`/`ParamClapDepth`/`ParamClapPalm` at contact for three beats (t = 0.35, 0.5,
+0.65); between beats it parts the palms with a small shoulder lift (`ParamArmL/R: 7`), which
+keeps the hands upright and parallel instead of tilting or crossing them. `IkiAvatar.ts`
+fades the idle arm sway out while `ParamClapReach` is above zero, so the palms meet exactly.
+
+Verification: the rest render of each updated model is pixel-identical to its base model
+(0 differing channel values in the 720×720 rest crop). The final six-pose sequence (rest,
+rise 0.5, rise 0.8, rise 0.9, contact, open) was rendered and inspected for all three
+characters; the tracked contact sheet is
+[`assets/previews/clap-poses.jpg`](../assets/previews/clap-poses.jpg). At contact the palms
+press flat together at chest height; at open they part cleanly; shoulders and elbows stay
+whole at every point.
+
+![Clap poses for Makima, Reze and Rize: rest, rise 0.5, rise 0.8, rise 0.9, contact, open](../assets/previews/clap-poses.jpg)
+
 ## Verification that caught real defects
 
 - **Overlay at matched scale** (`overlay.mjs`): reference | model | 50 % blend, chin and face centre

@@ -17,15 +17,18 @@
 // Rerunnable: earlier twins / the parameter are replaced.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-const req = createRequire((await import("node:path")).resolve(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
-const sharp = (await import(req.resolve("sharp"))).default;
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
+const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
+const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
-// Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> (default: below the cuff's stripe).
-const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")));
+// Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> · --startL/--startR=<per-side row>
+// (default: below the cuff's stripe).
+const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => { const [k, ...v] = a.slice(2).split("="); return [k, v.join("=")]; }));
 const [file, param = "ParamChengPalm", wristS = "30", handPng] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const SIDES = (flags.sides ?? "L,R").split(",");
 // Padding only matters when the hand is bent off the arm's line; it needs the forearm to be a plain quad to widen.
-const PAD = +wristS ? 120 : 0;
+const PAD = flags.pad !== undefined ? +flags.pad : +wristS ? 120 : 0;
 const wrist = (+wristS * Math.PI) / 180;
 const model = JSON.parse(readFileSync(file, "utf8"));
 model.parameters = model.parameters.filter((p) => p.id !== param);
@@ -54,16 +57,19 @@ for (const side of SIDES) {
   const blue = (i) => data[i + 3] > 128 && data[i + 2] > data[i] + 25 && data[i + 2] > 90;
   let cuff = 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (blue(at(x, y))) { cuff = y; break; }
-  const start = flags.start ? +flags.start : cuff + 6; // below the cuff's cream edge band
+  const sideStart = flags[`start${side}`];
+  const start = sideStart ? +sideStart : flags.start ? +flags.start : cuff + 6; // below the cuff's cream edge band
   // The wrist's centre, from the opaque run just under the cuff: the hand flips about it.
   let lo = W, hi = -1;
   for (let y = start; y < start + 12; y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 3] > 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
   const axis = (lo + hi) / 2;
 
   // The hand to flip: the painted one, or the replacement drawing (the right arm's is the left's mirror image).
+  // --handL / --handR override it per side (same crop size as that forearm, wrist at its start row).
+  const sideHand = flags[`hand${side}`] ?? handPng;
   let hand = data;
-  if (handPng) {
-    const h = await sharp(handPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (sideHand) {
+    const h = await sharp(sideHand).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const flip = side === "R";
     // Line the drawing's wrist up with this crop's wrist (the drawing's wrist axis, measured the same way).
     let hlo = h.info.width, hhi = -1;
@@ -130,6 +136,6 @@ for (const side of SIDES) {
   twin.bindings = [...(fore.bindings ?? []).filter((b) => b.parameter !== param), { parameter: param, channel: "opacity", from: 0, to: 1 }];
   fore.bindings = [...(fore.bindings ?? []).filter((b) => b.parameter !== param), { parameter: param, channel: "opacity", from: 1, to: 0 }];
   model.parts.push(twin);
-  console.log(`${twin.id}: hand below crop row ${start} flipped about x=${axis.toFixed(1)}, wrist bent ${wristS}°${handPng ? `, hand from ${handPng}` : ""}, shown by ${param}`);
+  console.log(`${twin.id}: hand below crop row ${start} flipped about x=${axis.toFixed(1)}, wrist bent ${wristS}°${sideHand ? `, hand from ${sideHand}` : ""}, shown by ${param}`);
 }
 writeFileSync(file, JSON.stringify(model));

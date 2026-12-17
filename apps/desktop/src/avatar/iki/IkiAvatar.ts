@@ -53,7 +53,7 @@ const GESTURE_TO_EXPRESSION: Partial<Record<GestureTag, string>> = {
 // amplitude can put a prop and the hand at different points in the gesture.
 const TIMED_PARAMETERS = new Set([
   "ParamOfferFlower", "ParamOfferReach", "ParamGlassesReach", "ParamGlassesPush", "ParamRizeGhoul", "ParamRizeBook",
-  "ParamChengClap", "ParamChengClapDepth",
+  "ParamChengClap", "ParamChengClapDepth", "ParamClapReach", "ParamClapDepth", "ParamClapPalm",
 ]);
 
 export class IkiAvatar implements AvatarController {
@@ -308,7 +308,7 @@ export class IkiAvatar implements AvatarController {
     const life = idlePose(now / 1000 * idleTempo, idleLeg + gestureLeg, speaking, Math.min(1, this.mouth.open * 1.4));
     for (const id of Object.keys(life)) life[id] *= idleAmplitude * Math.min(1.2, f.sway);
     // A timed gesture places the arms exactly (palms that must meet), so idle arm sway fades out under it.
-    const clapArms = 1 - smoother(Math.abs(timed.ParamElbowL ?? 0) / 40);
+    const clapArms = 1 - Math.max(smoother(Math.abs(timed.ParamElbowL ?? 0) / 40), smoother((timed.ParamClapReach ?? 0) / 0.15));
     const guidedRightArm = Math.max(timed.ParamGlassesReach ?? 0, timed.ParamLuStudy ?? 0,
       timed.ParamLuThought ?? 0, timed.ParamLuFoldR ?? 0);
     const rightArmIdle = clapArms * (1 - guidedRightArm);

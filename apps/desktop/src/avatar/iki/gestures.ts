@@ -249,6 +249,27 @@ export const GESTURES: Record<string, Gesture> = {
     const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
     return { ...foldClap(up, gap), ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
   } },
+  /** clap on the clap rig of Makima, Reze and Rize (dev/iki-pipeline/pose-clap.mjs): the shoulders and elbows
+   *  swing both arms up to chest height on ParamClapReach, the forearms foreshorten on ParamClapDepth while they
+   *  rise, and the hands swap to flat palm twins on ParamClapPalm. At contact the palms press flat together;
+   *  between beats a small shoulder lift (ParamArmL/R) parts them without tilting or crossing the hands. */
+  "clap-reach": { dur: 2.4, timed: true, expression: "laugh", pose: (t) => {
+    const up = smoother(t / 0.2) * smoother((1 - t) / 0.2);
+    const top = smoother((up - 0.75) / 0.25);
+    const beat = smoother((t - 0.2) / 0.04) * smoother((0.8 - t) / 0.04);
+    // Contact at t = 0.35, 0.5, 0.65; the palms part cleanly between claps.
+    const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
+    const open = 7 * gap * top;
+    return {
+      ParamClapReach: up,
+      ParamClapDepth: smoother(up / 0.3) * (1 - top),
+      ParamClapPalm: smoother((up - 0.8) / 0.03),
+      ParamArmL: open,
+      ParamArmR: open,
+      ParamAngleY: 1.5 * beat * (1 - gap),
+      ParamAngleZ: 3 * up,
+    };
+  } },
   /** The sheepish neck rub: the hand comes up across the chest to the back of the neck (needs the elbow to fold
    *  inward to 170°, dev/iki-pipeline/elbow-in.mjs) and rubs it, head tilted, a sheepish grin. */
   "signature-sheepish": { dur: 3.4, pose: (t) => {
@@ -472,6 +493,9 @@ export function resolveGesture(name: string, armMax: number, elbowMin: number, e
   if (raised && name === "wave") return "wave-raised";
   // Palms meet only with the elbow fold plus a forearm that foreshortens on the way up (Cheng Xiaoshi).
   if (elbowMax >= 168 && declares("ParamChengClapDepth") && name === "clap") return "clap-fold";
+  // Makima, Reze and Rize: a dedicated shoulder-and-elbow clap rig (ParamClapReach/Depth/Palm) with flat
+  // palm twins that meet at chest height.
+  if (declares("ParamClapReach") && declares("ParamClapDepth") && declares("ParamClapPalm") && name === "clap") return "clap-reach";
   // Lu Guang: his right hand turns palm-down (ParamLuPalm) to clap onto his upturned left palm; his chin lift
   // (ParamLuThought) carries the hand-to-face gestures his short forearms can't reach from the elbow.
   if (declares("ParamLuPalm") && name === "clap") return "clap-palm-down";

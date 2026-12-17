@@ -18,6 +18,9 @@ const RANGE: Record<string, [number, number]> = {
   ParamRizeBook: [0, 1],
   ParamChengClap: [0, 1],
   ParamChengClapDepth: [0, 1],
+  ParamClapReach: [0, 1],
+  ParamClapDepth: [0, 1],
+  ParamClapPalm: [0, 1],
   ParamLuStudy: [0, 1],
   ParamLuPhoto: [0, 1],
   ParamLuGlow: [0, 1],
@@ -186,6 +189,29 @@ describe("Iki gestures", () => {
     const clap = GESTURES["clap-fold"].pose;
     for (const t of [0.35, 0.5, 0.65]) expect(clap(t).ParamElbowL).toBeCloseTo(CLAP_CONTACT, 0);
     for (const t of [0.275, 0.425, 0.575]) expect(clap(t).ParamElbowL).toBeGreaterThan(CLAP_CONTACT + 1.5);
+  });
+
+  it("claps Makima, Reze and Rize with the clap-reach rig and parts their palms between beats", () => {
+    const rig = (id: string) => ["ParamClapReach", "ParamClapDepth", "ParamClapPalm", "ParamArmL", "ParamArmR"].includes(id);
+    expect(resolveGesture("clap", 150, -170, 170, rig)).toBe("clap-reach");
+    const clap = GESTURES["clap-reach"].pose;
+    for (const t of [0.35, 0.5, 0.65]) {
+      const p = clap(t);
+      expect(p.ParamClapReach).toBeCloseTo(1, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(0, 2);
+      expect(p.ParamClapPalm).toBe(1);
+      expect(p.ParamArmL).toBeCloseTo(0, 3);
+      expect(p.ParamArmR).toBeCloseTo(0, 3);
+    }
+    for (const t of [0.275, 0.425, 0.575]) {
+      const p = clap(t);
+      expect(p.ParamClapReach).toBeCloseTo(1, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(0, 2);
+      expect(p.ParamArmL).toBeGreaterThan(2);
+      expect(p.ParamArmR).toBeGreaterThan(2);
+    }
+    expect(clap(0.05).ParamClapPalm).toBe(0);
+    expect(clap(0.05).ParamClapReach).toBeLessThan(0.5);
   });
 
   it("gives Cheng Xiaoshi a tilted, open grin in his sheepish pose", () => {
