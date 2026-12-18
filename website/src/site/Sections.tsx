@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, Github, KeyRound, Lock, MousePointerClick, Moon, ShieldCheck, Layers, Mic } from 'lucide-react';
-import { APP_SCREENS, CAST_CHARACTERS, GITHUB_REPO_URL, HOTKEYS, ROADMAP_MILESTONES } from '../data/hikariData';
+import { ArrowRight, ArrowUpRight, Check, Github, KeyRound, Lock, MousePointerClick, Moon, ShieldCheck, Layers, Mic, MessageCircle } from 'lucide-react';
+import { APP_SCREENS, CAST_CHARACTERS, GITHUB_REPO_URL, HOTKEYS, PHONE_CHAT, ROADMAP_MILESTONES } from '../data/hikariData';
 import { gsap, ScrollTrigger, magnetic, prefersReducedMotion } from './motion';
 
 /* ── Statement ─────────────────────────────────────────────────────────────── */
@@ -360,6 +360,23 @@ export function Privacy() {
             <Mic size={22} />
             <h3>Consent for every voice.</h3>
             <p>Voice Lab won’t record anyone else’s voice until they’ve recorded their own consent.</p>
+          </article>
+          <article className="priv priv-wide" data-reveal data-delay="0.24">
+            <div className="priv-copy">
+              <MessageCircle size={22} />
+              <h3>{PHONE_CHAT.title}</h3>
+              <p>{PHONE_CHAT.detail}</p>
+              <p>
+                <a href={PHONE_CHAT.href} target="_blank" rel="noreferrer">
+                  {PHONE_CHAT.linkLabel} <ArrowUpRight size={16} />
+                </a>
+              </p>
+            </div>
+            <div className="confirm" aria-hidden="true">
+              <p className="confirm-k">WhatsApp <span>Your Mac</span></p>
+              <p className="confirm-t">“remind me what we decided about the launch?”</p>
+              <p className="confirm-a">Answered by Hikari on your Mac, with the same memory.</p>
+            </div>
           </article>
         </div>
       </div>
