@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, foldClap, idlePose, limitArmLift, resolveGesture, restoreBases, softLimit } from "./gestures";
+import { ARM_SPRING_PARAMETERS, CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, foldClap, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, softLimit } from "./gestures";
 
 /** Iki's standard full-body ranges (as auto-rigged), plus eye openness 0..1. */
 const RANGE: Record<string, [number, number]> = {
@@ -212,6 +212,63 @@ describe("Iki gestures", () => {
     }
     expect(clap(0.05).ParamClapPalm).toBe(0);
     expect(clap(0.05).ParamClapReach).toBeLessThan(0.5);
+    // The hands swap to the short flat palms early in the fast rise (up = 0.4, t ~ 0.085), before the long
+    // hanging hands could sweep across each other, and stay flat while the forearms foreshorten. The
+    // shoulders also spread mid-rise so the hands stay apart at the waist, then close before contact.
+    expect(clap(0.1).ParamClapReach).toBeCloseTo(0.5, 5);
+    expect(clap(0.1).ParamClapPalm).toBe(1);
+    expect(clap(0.1).ParamArmL).toBeGreaterThan(10);
+    expect(clap(0.1).ParamArmR).toBeGreaterThan(10);
+    expect(clap(0.05).ParamClapPalm).toBe(0);
+    expect(clap(0.35).ParamArmL).toBeCloseTo(0, 3);
+  });
+
+  it("drops a wave's residual arm spring when a timed clap interrupts it at 2x speed", () => {
+    const springs = new SpringSet(8.5, { ParamElbowL: 20, ParamElbowR: 20 }, 1);
+    const wave = GESTURES["wave-raised"], clap = GESTURES["clap-reach"];
+    const fps = 60, dt = 1 / fps;
+    // Run the wave at 2x (the tuner's speed divides its duration) until its arm is well off rest.
+    const waveDur = wave.dur / 2;
+    for (let frame = 0; frame < waveDur * 0.2 * fps; frame++) {
+      const t = frame / fps / waveDur;
+      const target: Record<string, number> = {};
+      for (const [id, v] of Object.entries(wave.pose(t))) {
+        if (id !== "ParamElbowR") target[id] = v; // wave-raised keeps its forearm on the authored arc (timed)
+      }
+      springs.step(target, dt);
+    }
+    expect(Math.abs(springs.step({}, dt).ParamArmR ?? 0)).toBeGreaterThan(1);
+    // Interrupt with the timed clap at 2x; only a timed move clears the arm spring entries.
+    expect(clap.timed).toBe(true);
+    resetArmSpringsForTimedGesture(springs, clap.timed!);
+    const clapDur = clap.dur / 2;
+    const contactFrame = Math.round(0.35 * clapDur * fps);
+    let springOut: Record<string, number> = {};
+    for (let frame = 0; frame <= contactFrame; frame++) {
+      // clap-reach is timed: every channel is authored, so the spring target is empty.
+      springOut = springs.step({}, dt);
+    }
+    // Evaluate the exact first-contact pose (t = 0.35, 2x speed -> 0.21 s).
+    const contact = clap.pose(0.35);
+    expect(contact.ParamClapReach).toBeCloseTo(1, 5);
+    expect(contact.ParamClapDepth).toBeCloseTo(0, 5);
+    expect(contact.ParamClapPalm).toBe(1);
+    expect(contact.ParamArmR).toBeCloseTo(0, 5);
+    expect(contact.ParamElbowR).toBeUndefined();
+    const armR = (springOut.ParamArmR ?? 0) + (contact.ParamArmR ?? 0);
+    const elbowR = (springOut.ParamElbowR ?? 0) + (contact.ParamElbowR ?? 0);
+    expect(armR).toBeCloseTo(0, 3);
+    expect(elbowR).toBeCloseTo(0, 3);
+    // Non-timed gestures keep their spring so the wave's own ease-out is preserved.
+    const s = new SpringSet(9);
+    for (let i = 0; i < 30; i++) s.step({ ParamArmR: 20 }, dt);
+    const before = s.step({ ParamArmR: 20 }, dt).ParamArmR!;
+    resetArmSpringsForTimedGesture(s, false);
+    const after = s.step({ ParamArmR: 20 }, dt).ParamArmR!;
+    expect(after).toBeGreaterThan(before);
+    resetArmSpringsForTimedGesture(s, true);
+    expect(s.step({ ParamArmR: 20 }, dt).ParamArmR).toBeLessThan(10);
+    expect(ARM_SPRING_PARAMETERS).toContain("ParamArmR");
   });
 
   it("gives Cheng Xiaoshi a tilted, open grin in his sheepish pose", () => {

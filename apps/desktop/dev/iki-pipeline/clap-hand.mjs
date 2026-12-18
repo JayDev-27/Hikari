@@ -2,7 +2,8 @@
 // Build a flat, fingers-together clap hand for one forearm crop from Cheng Xiaoshi's painted
 // clap-hand drawing, recoloured to this character's skin. The output has the same width/height
 // as the forearm's texture crop, with the wrist at <startRow>, so palm-swap.mjs --handL/--handR
-// can line it up on the wrist exactly like the painted hand.
+// can line it up on the wrist exactly like the painted hand. Cheng's painted sleeve cuff is
+// cropped off so it cannot rotate into a stray cuff piece at the wrist.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve as resolvePath } from "node:path";
@@ -33,11 +34,23 @@ let lo = W, hi = -1;
 for (let y = start; y < start + 12; y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 3] > 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
 const axis = (lo + hi) / 2;
 
-// Cheng's drawing: trim to its opaque hand, recolour it to the target skin median.
+// Cheng's drawing: trim to its opaque hand, drop the painted cuff above the first skin row, recolour
+// it to the target skin median. The cuff is pale cloth (r-g ~ 15); skin has r-g > 20.
 const src = await sharp(sourceHand).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 let x0 = src.info.width, y0 = src.info.height, x1 = -1, y1 = -1;
 for (let y = 0; y < src.info.height; y++) for (let x = 0; x < src.info.width; x++) {
   if (src.data[(y * src.info.width + x) * 4 + 3] > 16) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+}
+for (let y = y0; y <= y1; y++) {
+  let opaque = 0, skinPx = 0;
+  for (let x = 0; x < src.info.width; x++) {
+    const i = (y * src.info.width + x) * 4;
+    if (src.data[i + 3] > 128) {
+      opaque++;
+      if (src.data[i] - src.data[i + 1] > 20 && src.data[i] - src.data[i + 2] > 25) skinPx++;
+    }
+  }
+  if (opaque && skinPx / opaque >= 0.45) { y0 = y; break; }
 }
 const handW = x1 - x0 + 1, handH = y1 - y0 + 1;
 const sw = src.info.width;

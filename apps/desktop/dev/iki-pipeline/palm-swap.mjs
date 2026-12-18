@@ -23,10 +23,11 @@ const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/pack
 const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
 // Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> · --startL/--startR=<per-side row>
-// (default: below the cuff's stripe).
+// (default: below the cuff's stripe) · --overlap=<rows of forearm paint to carry behind the bent wrist>.
 const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => { const [k, ...v] = a.slice(2).split("="); return [k, v.join("=")]; }));
 const [file, param = "ParamChengPalm", wristS = "30", handPng] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const SIDES = (flags.sides ?? "L,R").split(",");
+const overlap = flags.overlap !== undefined ? Math.max(0, +flags.overlap) : 0;
 // Padding only matters when the hand is bent off the arm's line; it needs the forearm to be a plain quad to widen.
 const PAD = flags.pad !== undefined ? +flags.pad : +wristS ? 120 : 0;
 const wrist = (+wristS * Math.PI) / 180;
@@ -107,13 +108,28 @@ for (const side of SIDES) {
   const OW = W + 2 * PAD, oat = (x, y) => (y * OW + x) * 4;
   const out = Buffer.alloc(OW * H * 4);
   for (let y = 0; y < start; y++) data.copy(out, oat(PAD, y), at(0, y), at(0, y) + W * 4);
+  // Carry the last forearm row a few rows below the wrist behind the bent hand. The tilted wrist edge
+  // leaves a wedge on one side; this fills it with the forearm's own paint (skin or cuff) without
+  // extending the hand silhouette into a tab, and the hand composites over it.
+  const bgRow = Math.max(0, start - 1);
+  for (let y = start; y < Math.min(H, start + overlap); y++) data.copy(out, oat(PAD, y), at(0, bgRow), at(0, bgRow) + W * 4);
   for (let y = start; y < H; y++) {
     for (let ox = 0; ox < OW; ox++) {
       // Inverse-rotate about the wrist (axis, start) to find where this pixel comes from in the mirrored hand.
       const rx = ox - PAD - axis, ry = y - start;
       const [r, g, b, a] = sample(axis + cos * rx + sin * ry, start - sin * rx + cos * ry);
       const i = oat(ox, y);
-      out[i] = Math.round(r); out[i + 1] = Math.round(g); out[i + 2] = Math.round(b); out[i + 3] = Math.round(a);
+      if (a <= 0) continue;
+      const ba = out[i + 3];
+      if (ba > 0) {
+        const af = a / 255, bf = ba / 255, oa = af + bf * (1 - af);
+        out[i] = Math.round((r * af + out[i] * bf * (1 - af)) / oa);
+        out[i + 1] = Math.round((g * af + out[i + 1] * bf * (1 - af)) / oa);
+        out[i + 2] = Math.round((b * af + out[i + 2] * bf * (1 - af)) / oa);
+        out[i + 3] = Math.round(oa * 255);
+      } else {
+        out[i] = Math.round(r); out[i + 1] = Math.round(g); out[i + 2] = Math.round(b); out[i + 3] = Math.round(a);
+      }
     }
   }
   const png = await sharp(out, { raw: { width: OW, height: H, channels: 4 } }).png().toBuffer();

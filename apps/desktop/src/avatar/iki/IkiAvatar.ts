@@ -8,7 +8,7 @@ import { visemesToLive2D } from "../../lipsync/engine";
 import { LayerAnimator, type LayerFrame } from "../layers/animator";
 import { cubismOffsets, eyeOpenValue } from "../layers/mapping";
 import { loadTuning } from "../layers/tuning";
-import { GESTURES, SpringSet, addPoses, applyOffsets, idlePose, limitArmLift, resolveGesture, restoreBases, smoother, type Pose } from "./gestures";
+import { GESTURES, SpringSet, addPoses, applyOffsets, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, smoother, type Pose } from "./gestures";
 
 /**
  * Renderer for Iki models (`.iki`, https://github.com/zeikar/iki): rigs made by Iki's
@@ -213,7 +213,11 @@ export class IkiAvatar implements AvatarController {
       // (timed gestures stay in sync); its intensity scales only the free (non-timed) offsets.
       const tg = this.layers.tuning.gesture;
       const dur = g.dur * 1000 * (0.92 + Math.random() * 0.16) / Math.max(0.2, tg.speed);
-      this.gesture = { name: gname, pose: g.pose, start: now, dur, scale: (0.9 + Math.random() * 0.15) * tg.intensity, timed: g.timed ?? false };
+      // A timed move (a clap whose palms must meet) drives the arms itself; drop the previous gesture's arm
+      // spring so a wave interrupted by a clap cannot tilt the shoulders or keep an elbow folded at contact.
+      const timed = g.timed ?? false;
+      resetArmSpringsForTimedGesture(this.springs, timed);
+      this.gesture = { name: gname, pose: g.pose, start: now, dur, scale: (0.9 + Math.random() * 0.15) * tg.intensity, timed };
       this.busyUntil = now + dur;
       const exprId = g.expression ?? GESTURE_TO_EXPRESSION[name as GestureTag];
       if (exprId) this.gestureExpr = { id: exprId, until: now + dur };
