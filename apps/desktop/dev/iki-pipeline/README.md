@@ -22,9 +22,12 @@ Needs an Iki checkout built once (`pnpm install && pnpm -r --filter './packages/
 | `restore-visible.mjs <final> <picture> <box>` | Body = picture wherever the picture shows body beside the locks; backdrop and hair (braid behind the body) made transparent, outline edges unmixed |
 | `repaint-under-hair.mjs <final> <box> [dilate] ["x1,y1,x2,y2;!…"]` | Repaints the body under the hair drawn in front of it (harmonic fill, clean silhouette, pinholes and islands removed) and inks the hidden collar/shoulder outlines given as segments (`!` = silhouette edge, air above) |
 | `trim-shoulders.mjs <body> "x1,y1,x2,y2;…"` | Clips the torso corner above each shoulder outline (it shows as a pale "ear" when an arm lifts) and inks the outline |
-| `armpit-patch.mjs <model.iki> <rest.png> <lifted.png> <x,y,w,h> <yArm> <yTorso> [side]` | Paints the armpit a lifted upper arm uncovers (from two render_poses crops), ending in a crease line; collapses to nothing at rest via ParamArm keyforms, so the rest pose stays exactly the picture |
+| `armpit-patch.mjs <model.iki> <rest.png> <lifted.png> <x,y,w,h> <yArm> <yTorso> [side] [r,g,b] [--param=..] [--near=..] [--far=..] [--id=..] [--gap]` | Paints the armpit or shoulder gap a moving arm uncovers (from render_poses crops), ending in a crease line; collapses to nothing at rest via a warp keyform, so the rest pose stays exactly the picture. `--gap` uses the actual transparent gap in the lifted render and grows from the torso side; flags set the driven parameter, keyform values and part id |
 | `despeck-edges.mjs <model.iki> [--dry]` | Recolours lone light pixels on the alpha edge of dark paint (the last of a light-backdrop "white border" on trousers or hair) to their dark neighbours; areas of light paint and the face's features are never touched, alpha kept |
 | `tone-part.mjs <model.iki> <partId> <gR,gG,gB>` | Scales one painted part's skin pixels by per-channel gains (the ratio of two arms' median skin from render_poses), so a part painted from another picture swaps in without a colour jump; outlines and non-skin paint untouched |
+| `clap-hand.mjs <Cheng clap-hand.png> <model.iki> <side> <startRow> <out.png> [r,g,b]` | Builds a flat, fingers-together clap hand for one forearm crop from Cheng Xiaoshi's painted hand (with Cheng's painted cuff cropped off), recoloured to this character's skin and lined up on the wrist axis |
+| `pose-clap.mjs <model.iki> --contactY=.. --sep=.. --wristDeg=.. --startL=.. --startR=.. [--depthPx=..] [--flat]` | Solves each two-bone arm chain so the flat palms meet at chest height on `ParamClapReach`, extends the elbows to ±170° and adds the `ParamClapDepth` forearm foreshortening warp; rerunnable. Removes old `_palm` twins and `armpit_clap_*` patches, so run it before `palm-swap.mjs` |
+| `palm-swap.mjs <model.iki> ParamClapPalm <wristDeg> [--startL=..] [--startR=..] [--pad=..] [--handL=..] [--handR=..] [--overlap=..]` | Adds the mirrored, wrist-bent palm twins and `ParamClapPalm` bindings. Run after `pose-clap.mjs` so the final model keeps both `_palm` twins; `--overlap=48` carries the last forearm row behind the bent wrist to close the seam without gaps or stray cuff pieces |
 | `elbow-in.mjs <model.iki> [max=170]` | Lets each forearm fold inward to `max`° (the rig stops at 90°, level across the waist) at the same degrees-per-unit, so existing poses are unchanged; gestures.ts then uses think_chin-fold / facepalm-fold, the hand to the face |
 | `fill-under.mjs <model.iki> <target> <coverIds> [grow=3]` | Refills the target layer's pixels that the matching parts cover at rest (grown by `grow`) with a harmonic fill of the target's own paint: clean lids under the eyes (`face`, `eye_?,iris_?,lash_?,lash_lower_?,glasses`) and a clean neck under the jaw (`body`, `face`); cover ids are comma-separated with `?`/`*` wildcards, shown on blinks and head turns |
 | `add-prop.mjs <model.iki> <prop.png> <partId> <param> <cx,cy,w> <order> [deformer]` | Adds a held prop (Rize's book) as a painted part shown by its own 0..1 parameter (opacity), placed in canvas px at the gesture's peak; a gesture brings it in while the hands hold it |
@@ -59,3 +62,15 @@ See [Cheng Xiaoshi's build and verification](../../../../docs/IKI.md#cheng-xiaos
 the silver fringe and the locks in front of his ears. `pose-lu.mjs` uses the original
 sleeve and hand paint for the study, folded arms and hand-to-chin poses.
 See [Lu Guang's build and verification](../../../../docs/IKI.md#lu-guang).
+
+`clap-hand.mjs`, `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs --gap` add the
+chest-height palm-to-palm clap to Makima, Reze and Rize on top of their existing rigs. Run
+them in this order: `clap-hand.mjs` builds flat, fingers-together hand drawings from Cheng
+Xiaoshi's painted `characters/cheng-xiaoshi/source/clap-hand.png`; `pose-clap.mjs` aims the
+palms together with `ParamClapReach` and foreshortens the forearms with `ParamClapDepth`;
+`palm-swap.mjs` then regenerates the final `_palm` twins and `ParamClapPalm` bindings with
+`--handL/--handR` and `--overlap=48`; `armpit-patch.mjs --gap` fills the shoulder gap opened
+during the reach. Verify the final model still has both `forearm_L_palm` and
+`forearm_R_palm` parts and their `ParamClapPalm` bindings. The final six-pose contact sheet
+is `assets/previews/clap-poses.jpg`. See
+[Clap for Makima, Reze and Rize](../../../../docs/IKI.md#clap-for-makima-reze-and-rize).
