@@ -91,6 +91,8 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-reze.sh
+# Before copying, run the clap steps from "Clap for Makima, Reze and Rize" on the
+# assembled rig so the final model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/reze/iki-char/Reze.iki characters/reze/model/Reze.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
@@ -128,6 +130,8 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-rize.sh
+# Before copying, run the clap steps from "Clap for Makima, Reze and Rize" on the
+# assembled rig so the final model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/rize/iki-char/Rize.iki characters/rize/model/Rize.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
