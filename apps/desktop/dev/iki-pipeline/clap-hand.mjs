@@ -8,15 +8,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { measureOpaqueBounds, parseStartRow, validateHandBounds } from "./clap-hand-bounds.mjs";
 
 const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
 const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
 const [sourceHand, modelFile, side, startS, outFile, colorS] = process.argv.slice(2);
 if (!outFile) throw new Error("usage: clap-hand.mjs <Cheng clap-hand.png> <model.iki> <L|R> <startRow> <out.png> [r,g,b]");
-const start = +startS;
+if (side !== "L" && side !== "R") throw new Error(`Invalid side ${JSON.stringify(side)}: expected L or R.`);
 const model = JSON.parse(readFileSync(modelFile, "utf8"));
 const fore = model.parts.find((p) => p.id === `forearm_${side}`);
+if (!fore) throw new Error(`Model ${modelFile} has no forearm_${side} part.`);
 const atlas = Buffer.from(model.textures[fore.texture.index].source.split(",")[1], "base64");
 const meta = await sharp(atlas).metadata();
 const uv = fore.texture.uv;
@@ -28,19 +30,18 @@ const rect = {
 };
 const { data, info } = await sharp(atlas).extract(rect).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 const W = info.width, H = info.height, at = (x, y) => (y * W + x) * 4;
+const start = parseStartRow(startS, H);
 
 // Wrist axis from the opaque run just below the cuff, as palm-swap.mjs measures it.
 let lo = W, hi = -1;
-for (let y = start; y < start + 12; y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 3] > 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+for (let y = start; y < Math.min(H, start + 12); y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 3] > 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+if (hi < lo) throw new Error(`No opaque forearm pixels found below startRow ${start}.`);
 const axis = (lo + hi) / 2;
 
 // Cheng's drawing: trim to its opaque hand, drop the painted cuff above the first skin row, recolour
 // it to the target skin median. The cuff is pale cloth (r-g ~ 15); skin has r-g > 20.
 const src = await sharp(sourceHand).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-let x0 = src.info.width, y0 = src.info.height, x1 = -1, y1 = -1;
-for (let y = 0; y < src.info.height; y++) for (let x = 0; x < src.info.width; x++) {
-  if (src.data[(y * src.info.width + x) * 4 + 3] > 16) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-}
+let { x0, y0, x1, y1 } = measureOpaqueBounds(src.data, src.info.width, src.info.height, 16);
 for (let y = y0; y <= y1; y++) {
   let opaque = 0, skinPx = 0;
   for (let x = 0; x < src.info.width; x++) {
@@ -53,6 +54,7 @@ for (let y = y0; y <= y1; y++) {
   if (opaque && skinPx / opaque >= 0.45) { y0 = y; break; }
 }
 const handW = x1 - x0 + 1, handH = y1 - y0 + 1;
+validateHandBounds(handW, handH, "source hand");
 const sw = src.info.width;
 const hand = Buffer.alloc(handW * handH * 4);
 for (let y = 0; y < handH; y++) for (let x = 0; x < handW; x++) {
@@ -87,6 +89,7 @@ for (let y = start; y < H; y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 
 const baseHandWidth = Math.max(40, hx - hw + 1);
 const targetW = Math.round(Math.min(handW * ((H - start) / handH), baseHandWidth * 1.06));
 const targetH = H - start - 3;
+validateHandBounds(targetW, targetH, "target hand");
 const scaled = await sharp(hand, { raw: { width: handW, height: handH, channels: 4 } })
   .resize({ width: targetW, height: targetH, fit: "fill" })
   .raw().toBuffer({ resolveWithObject: true });

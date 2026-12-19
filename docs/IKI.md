@@ -91,8 +91,9 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-reze.sh
-# Before copying, run the clap steps from "Clap for Makima, Reze and Rize" on the
-# assembled rig so the final model keeps ParamClapReach/Depth/Palm and both palm twins.
+# Run the clap steps from "Clap for Makima, Reze and Rize" IN PLACE on
+# characters/reze/iki-char/Reze.iki before the cp below. The cp installs that
+# processed rig, so the model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/reze/iki-char/Reze.iki characters/reze/model/Reze.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
@@ -130,8 +131,9 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-rize.sh
-# Before copying, run the clap steps from "Clap for Makima, Reze and Rize" on the
-# assembled rig so the final model keeps ParamClapReach/Depth/Palm and both palm twins.
+# Run the clap steps from "Clap for Makima, Reze and Rize" IN PLACE on
+# characters/rize/iki-char/Rize.iki before the cp below. The cp installs that
+# processed rig, so the model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/rize/iki-char/Rize.iki characters/rize/model/Rize.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
@@ -280,7 +282,9 @@ Final measured values (render scale 1× = 1100×4096 canvas):
 | Reze | 860 | 84 | 70° | 360 | 938 / 947 | 260 | `230,620,200,220`, 742/726, auto skin | `670,620,200,220`, 744/728, auto skin |
 | Rize | 820 | 72 | 68° | 360 | 1025 / 1050 | 260 | `240,635,178,320`, 706/750, `161,158,168` | `640,635,180,320`, 714/760, `169,165,174` |
 
-For each character, the build runs on a copy of the base `.iki` in this order:
+For each character, run these steps in place on its assembled rig
+(`characters/<id>/iki-char/<Name>.iki`) immediately after that character's `assemble-*.sh` script,
+in this order:
 
 1. `clap-hand.mjs` for L and R.
 2. `pose-clap.mjs --flat` with the values above.
@@ -288,8 +292,9 @@ For each character, the build runs on a copy of the base `.iki` in this order:
    `--overlap=48` (this regenerates the final `_palm` twins after `pose-clap.mjs`).
 4. `render_poses` rest/contact crops, then `armpit-patch.mjs ... --param=ParamClapReach
    --near=0 --far=1 --id=armpit_clap_<side> --gap` for each side.
-5. Copy the finished model to `characters/<id>/model/<Name>.iki` and verify it still has both
-   `forearm_L_palm`/`forearm_R_palm` parts and their `ParamClapPalm` bindings.
+5. The character workflow's final `cp characters/<id>/iki-char/<Name>.iki characters/<id>/model/<Name>.iki`
+   installs this processed rig. Verify the installed model still has both `forearm_L_palm`/`forearm_R_palm`
+   parts and their `ParamClapPalm` bindings.
 
 In the app, `resolveGesture` returns `clap-reach` for rigs that declare those three clap
 parameters, so Character Studio shows the Clap chip for all three. `gestures.ts` holds
