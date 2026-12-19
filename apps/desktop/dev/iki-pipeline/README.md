@@ -65,8 +65,10 @@ See [Lu Guang's build and verification](../../../../docs/IKI.md#lu-guang).
 
 `clap-hand.mjs`, `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs --gap` add the
 chest-height palm-to-palm clap to Makima, Reze and Rize on top of their existing rigs. Run
-them in place on the assembled `characters/<id>/iki-char/<Name>.iki` before copying it to
-`characters/<id>/model/<Name>.iki`, in this order: `clap-hand.mjs` builds flat, fingers-together hand drawings from Cheng
+them in place on the assembled rig before copying it to `characters/<id>/model/<Name>.iki`:
+Reze and Rize use `characters/<id>/iki-char/<Name>.iki`; Makima uses
+`characters/makima/iki-char/full/makima.iki` from `assemble-makima.sh`. In this order:
+`clap-hand.mjs` builds flat, fingers-together hand drawings from Cheng
 Xiaoshi's painted `characters/cheng-xiaoshi/source/clap-hand.png`; `pose-clap.mjs` aims the
 palms together with `ParamClapReach` and foreshortens the forearms with `ParamClapDepth`;
 `palm-swap.mjs` then regenerates the final `_palm` twins and `ParamClapPalm` bindings with

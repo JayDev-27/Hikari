@@ -282,9 +282,12 @@ Final measured values (render scale 1× = 1100×4096 canvas):
 | Reze | 860 | 84 | 70° | 360 | 938 / 947 | 260 | `230,620,200,220`, 742/726, auto skin | `670,620,200,220`, 744/728, auto skin |
 | Rize | 820 | 72 | 68° | 360 | 1025 / 1050 | 260 | `240,635,178,320`, 706/750, `161,158,168` | `640,635,180,320`, 714/760, `169,165,174` |
 
-For each character, run these steps in place on its assembled rig
-(`characters/<id>/iki-char/<Name>.iki`) immediately after that character's `assemble-*.sh` script,
-in this order:
+For each character, run these steps in place on its assembled rig immediately after that
+character's `assemble-*.sh` script, in this order:
+
+- Reze and Rize assemble to `characters/<id>/iki-char/<Name>.iki`
+  (`characters/reze/iki-char/Reze.iki` and `characters/rize/iki-char/Rize.iki`).
+- Makima's `assemble-makima.sh` writes `characters/makima/iki-char/full/makima.iki`.
 
 1. `clap-hand.mjs` for L and R.
 2. `pose-clap.mjs --flat` with the values above.
@@ -292,9 +295,11 @@ in this order:
    `--overlap=48` (this regenerates the final `_palm` twins after `pose-clap.mjs`).
 4. `render_poses` rest/contact crops, then `armpit-patch.mjs ... --param=ParamClapReach
    --near=0 --far=1 --id=armpit_clap_<side> --gap` for each side.
-5. The character workflow's final `cp characters/<id>/iki-char/<Name>.iki characters/<id>/model/<Name>.iki`
-   installs this processed rig. Verify the installed model still has both `forearm_L_palm`/`forearm_R_palm`
-   parts and their `ParamClapPalm` bindings.
+5. The character workflow's final copy installs this processed rig into
+   `characters/<id>/model/<Name>.iki`: Reze/Rize use
+   `cp characters/<id>/iki-char/<Name>.iki characters/<id>/model/<Name>.iki`; Makima uses
+   `cp characters/makima/iki-char/full/makima.iki characters/makima/model/Makima.iki`. Verify the installed
+   model still has both `forearm_L_palm`/`forearm_R_palm` parts and their `ParamClapPalm` bindings.
 
 In the app, `resolveGesture` returns `clap-reach` for rigs that declare those three clap
 parameters, so Character Studio shows the Clap chip for all three. `gestures.ts` holds
