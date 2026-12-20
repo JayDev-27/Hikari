@@ -26,7 +26,7 @@ She stands beside your windows, talks with you in English, हिंदी and H
 </div>
 
 > [!NOTE]
-> Hikari is in early development. The desktop app runs from source and includes a scripted lip-sync demo. The production voice and language pipeline, long-term memory service, voice training, and Mac automation are still in development.
+> Hikari is in early development. The desktop app runs from source and includes a scripted lip-sync demo. Long-term memory (word and trigram search, with no embeddings yet) and the WhatsApp and Telegram phone bridge (not yet tested on real accounts) are in the Python core, and Settings lets you choose her profile picture. The production voice and language pipeline, memory embeddings and consolidation, voice training, and Mac automation are still in development.
 
 ## Quick start
 
@@ -86,8 +86,9 @@ Push to talk with <kbd>⌥ Space</kbd>, mute with <kbd>⌘ ⇧ M</kbd>, or stop 
 - **Desktop stage.** The transparent avatar follows you across Spaces, with clicks passing through the areas around it. Rendering pauses while the screen is locked or the display sleeps.
 - **Character Studio.** Browse the cast, play signature moves and everyday gestures, and import your own Iki, Live2D, or VRM model. Character details include model and licence information.
 - **Chat and voice input.** Type or use push-to-talk and follow both kinds of turns in the transcript.
-- **Setup and Settings.** Choose a character, check permissions, and review microphone, performance, and provider settings.
-- **Tools for core integration.** A Memories browser, consent and evaluation screens in Voice Lab, and approval dialogs with an Activity log. End-to-end memory, training, and automation depend on the core. [Development plan](docs/PLAN.md)
+- **Setup and Settings.** Choose a character and her profile picture (with an option to set it as the WhatsApp DP from a source checkout), check permissions, and review microphone, performance, and provider settings.
+- **Chat from your phone.** Message her on WhatsApp (Cloud API) or Telegram with text, voice notes, and chat commands (`/help`, `/status`, `/persona`, `/voice`, `/memories`, `/forget`) using the core's shared conversation — not yet tested on real accounts. [Setup guide](core/README.md#messaging-bridge-whatsapp-telegram)
+- **Tools for core integration.** A Memories browser (backed by the core's SQLite word and trigram search, with no embeddings yet), consent and evaluation screens in Voice Lab, and approval dialogs with an Activity log. Voice training and Mac automation still depend on the core. [Development plan](docs/PLAN.md)
 
 </details>
 
@@ -203,8 +204,11 @@ The TypeScript types and Pydantic model definitions come from a versioned JSON S
 ## Roadmap
 
 - [x] Desktop stage, Character Studio, Chat, and Iki, Live2D, and VRM rendering
-- [x] First-run setup, Settings, Memories and Voice Lab panels, and the approval and Activity UI
-- [ ] Integrate the production voice, language, memory, and automation services with the desktop
+- [x] First-run setup, Settings (including her profile picture), Memories and Voice Lab panels, and the approval and Activity UI
+- [x] Core long-term memory service: SQLite word and trigram search (no embeddings yet), per-message recall, idle extraction, and Memories window ops
+- [x] Core phone bridge for WhatsApp and Telegram: text, voice notes, and chat commands (not yet tested on real accounts)
+- [ ] Add memory embeddings and consolidation, and test the phone bridge against real WhatsApp and Telegram accounts
+- [ ] Integrate the production voice, language, and automation services with the desktop
 - [ ] Sign and notarise the macOS build and verify a fresh installation
 
 See the [phased plan](docs/PLAN.md) for desktop and core milestones and the [bundle check guide](docs/RELEASE-CHECK.md) for packaging.
