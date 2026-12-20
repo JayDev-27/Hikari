@@ -264,11 +264,13 @@ export const GESTURES: Record<string, Gesture> = {
     const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
     // Shoulders spread a little during the middle of the rise so the hands stay apart at the waist,
     // then close by the top; the beat lift parts the palms only between contacts.
-    const spread = 14 * Math.sin(Math.PI * clamp01(up / 0.9)) * (1 - top);
+    const spread = 20 * smoother(up / 0.5) * (1 - top);
     const open = 7 * gap * top + spread;
     return {
       ParamClapReach: up,
-      ParamClapDepth: smoother(up / 0.3) * (1 - top),
+      // Held through contact: the clap rig (dev/iki-pipeline/clap-solve.mjs) aims the shortened forearm, so the
+      // forearms angle up from the elbows to the hands as seen from the front.
+      ParamClapDepth: smoother(up / 0.3),
       ParamClapPalm: smoother((up - 0.4) / 0.03),
       ParamArmL: open,
       ParamArmR: open,

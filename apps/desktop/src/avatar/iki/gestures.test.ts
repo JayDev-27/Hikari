@@ -198,7 +198,7 @@ describe("Iki gestures", () => {
     for (const t of [0.35, 0.5, 0.65]) {
       const p = clap(t);
       expect(p.ParamClapReach).toBeCloseTo(1, 2);
-      expect(p.ParamClapDepth).toBeCloseTo(0, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(1, 2); // the foreshortened forearm angles up to the hands
       expect(p.ParamClapPalm).toBe(1);
       expect(p.ParamArmL).toBeCloseTo(0, 3);
       expect(p.ParamArmR).toBeCloseTo(0, 3);
@@ -206,7 +206,7 @@ describe("Iki gestures", () => {
     for (const t of [0.275, 0.425, 0.575]) {
       const p = clap(t);
       expect(p.ParamClapReach).toBeCloseTo(1, 2);
-      expect(p.ParamClapDepth).toBeCloseTo(0, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(1, 2); // the foreshortened forearm angles up to the hands
       expect(p.ParamArmL).toBeGreaterThan(2);
       expect(p.ParamArmR).toBeGreaterThan(2);
     }
@@ -251,7 +251,7 @@ describe("Iki gestures", () => {
     // Evaluate the exact first-contact pose (t = 0.35, 2x speed -> 0.21 s).
     const contact = clap.pose(0.35);
     expect(contact.ParamClapReach).toBeCloseTo(1, 5);
-    expect(contact.ParamClapDepth).toBeCloseTo(0, 5);
+    expect(contact.ParamClapDepth).toBeCloseTo(1, 5);
     expect(contact.ParamClapPalm).toBe(1);
     expect(contact.ParamArmR).toBeCloseTo(0, 5);
     expect(contact.ParamElbowR).toBeUndefined();
