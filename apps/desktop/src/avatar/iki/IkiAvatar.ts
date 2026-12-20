@@ -8,7 +8,7 @@ import { visemesToLive2D } from "../../lipsync/engine";
 import { LayerAnimator, type LayerFrame } from "../layers/animator";
 import { cubismOffsets, eyeOpenValue } from "../layers/mapping";
 import { loadTuning } from "../layers/tuning";
-import { GESTURES, SpringSet, addPoses, applyOffsets, idlePose, limitArmLift, resolveGesture, restoreBases, smoother, type Pose } from "./gestures";
+import { GESTURES, SpringSet, addPoses, applyOffsets, blendTimedArmPose, captureArmOffsets, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, smoother, type Pose } from "./gestures";
 
 /**
  * Renderer for Iki models (`.iki`, https://github.com/zeikar/iki): rigs made by Iki's
@@ -53,7 +53,7 @@ const GESTURE_TO_EXPRESSION: Partial<Record<GestureTag, string>> = {
 // amplitude can put a prop and the hand at different points in the gesture.
 const TIMED_PARAMETERS = new Set([
   "ParamOfferFlower", "ParamOfferReach", "ParamGlassesReach", "ParamGlassesPush", "ParamRizeGhoul", "ParamRizeBook",
-  "ParamChengClap", "ParamChengClapDepth",
+  "ParamChengClap", "ParamChengClapDepth", "ParamClapReach", "ParamClapDepth", "ParamClapPalm",
 ]);
 
 export class IkiAvatar implements AvatarController {
@@ -76,7 +76,9 @@ export class IkiAvatar implements AvatarController {
   /** Expression currently asked of IkiMotion (null = none). */
   private expr: string | null = null;
   private gazeHeld = false;
-  private gesture: { name: string; pose: (t: number) => Pose; start: number; dur: number; scale: number; timed: boolean } | null = null;
+  private gesture: { name: string; pose: (t: number) => Pose; start: number; dur: number; scale: number; timed: boolean; fromArms?: Pose } | null = null;
+  /** Arm/elbow offsets displayed last frame (before idle life), snapshotted for timed transitions. */
+  private lastArmOffsets: Pose = {};
   /** Values our offsets were added to last frame, restored before IkiMotion runs (see gestures.ts). */
   private bases = new Map<string, number>();
   // Elbows follow faster than the shoulder and torso.
@@ -213,7 +215,14 @@ export class IkiAvatar implements AvatarController {
       // (timed gestures stay in sync); its intensity scales only the free (non-timed) offsets.
       const tg = this.layers.tuning.gesture;
       const dur = g.dur * 1000 * (0.92 + Math.random() * 0.16) / Math.max(0.2, tg.speed);
-      this.gesture = { name: gname, pose: g.pose, start: now, dur, scale: (0.9 + Math.random() * 0.15) * tg.intensity, timed: g.timed ?? false };
+      // A timed move (a clap whose palms must meet) drives the arms itself; drop the previous gesture's arm
+      // spring so a wave interrupted by a clap cannot tilt the shoulders or keep an elbow folded at contact.
+      const timed = g.timed ?? false;
+      // A timed clap clears the previous arm spring. Keep the displayed arm pose so the
+      // first frames blend out of a wave instead of snapping to the clap pose.
+      const fromArms = timed ? { ...this.lastArmOffsets } : undefined;
+      resetArmSpringsForTimedGesture(this.springs, timed);
+      this.gesture = { name: gname, pose: g.pose, start: now, dur, scale: (0.9 + Math.random() * 0.15) * tg.intensity, timed, fromArms };
       this.busyUntil = now + dur;
       const exprId = g.expression ?? GESTURE_TO_EXPRESSION[name as GestureTag];
       if (exprId) this.gestureExpr = { id: exprId, until: now + dur };
@@ -290,16 +299,22 @@ export class IkiAvatar implements AvatarController {
     if (this.gesture) {
       const t = (now - this.gesture.start) / this.gesture.dur;
       if (t >= 1) this.gesture = null;
-      else for (const [id, v] of Object.entries(this.gesture.pose(t))) {
-        // Keep the raised wave's forearm on its authored arc. Spring lag
-        // and amplitude variation can leave that hand out to the side.
-        const waveElbow = this.gesture.name === "wave-raised" && id === "ParamElbowR";
-        if (waveElbow || this.gesture.timed || TIMED_PARAMETERS.has(id)) timed[id] = v;
-        else target[id] = v * this.gesture.scale;
+      else {
+        for (const [id, v] of Object.entries(this.gesture.pose(t))) {
+          // Keep the raised wave's forearm on its authored arc. Spring lag
+          // and amplitude variation can leave that hand out to the side.
+          const waveElbow = this.gesture.name === "wave-raised" && id === "ParamElbowR";
+          if (waveElbow || this.gesture.timed || TIMED_PARAMETERS.has(id)) timed[id] = v;
+          else target[id] = v * this.gesture.scale;
+        }
+        if (this.gesture.timed) {
+          Object.assign(timed, blendTimedArmPose(timed, this.gesture.fromArms, t));
+        }
       }
       limitArmLift(target, this.pack.armLiftMax);
     }
     target = this.springs.step(target, dt);
+    this.lastArmOffsets = captureArmOffsets(target, timed);
     // Layer 1 weight shift (ParamLegShift, a Hikari addition to the model), faded out as a signature takes weight
     // onto one leg, so the sum stays within the leg warp's range, even on the same side.
     const gestureLeg = target.ParamLegShift ?? 0;
@@ -308,8 +323,8 @@ export class IkiAvatar implements AvatarController {
     const life = idlePose(now / 1000 * idleTempo, idleLeg + gestureLeg, speaking, Math.min(1, this.mouth.open * 1.4));
     for (const id of Object.keys(life)) life[id] *= idleAmplitude * Math.min(1.2, f.sway);
     // A timed gesture places the arms exactly (palms that must meet), so idle arm sway fades out under it.
-    const clapArms = 1 - smoother(Math.abs(timed.ParamElbowL ?? 0) / 40);
-    const guidedRightArm = Math.max(timed.ParamGlassesReach ?? 0, timed.ParamLuStudy ?? 0,
+    const clapArms = 1 - Math.max(smoother(Math.abs(timed.ParamElbowL ?? 0) / 40), smoother((timed.ParamClapReach ?? 0) / 0.15));
+    const guidedRightArm = Math.max(smoother((timed.ParamWaveLiftR ?? 0) / 0.15), timed.ParamGlassesReach ?? 0, timed.ParamLuStudy ?? 0,
       timed.ParamLuThought ?? 0, timed.ParamLuFoldR ?? 0);
     const rightArmIdle = clapArms * (1 - guidedRightArm);
     const leftArmIdle = clapArms * (1 - (timed.ParamLuFoldL ?? 0));

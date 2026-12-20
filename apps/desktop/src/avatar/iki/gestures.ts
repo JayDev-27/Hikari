@@ -29,6 +29,8 @@ export interface Gesture {
   timed?: boolean;
 }
 
+const CLAP_SPREAD = 8;
+
 /** Cheng Xiaoshi's clap, measured on render_poses with his palm-side hands in (ParamChengPalm 1: flat, fingers
  *  together, wrists bent so the hands stand straight up): at elbow 124° (forearm full length) his palms press flat
  *  and straight together in front of his chest, fingers up; at 132°, slightly foreshortened, they are a hand's
@@ -80,6 +82,20 @@ export const GESTURES: Record<string, Gesture> = {
   pout: { dur: 2.0, pose: (t) => { const e = envelope(t); return { ParamAngleZ: -5 * e, ParamAngleX: 8 * e }; } },
   head_pat_react: { dur: 2.2, expression: "smile", pose: (t) => { const e = envelope(t); return { ParamAngleY: -6 * e, ParamAngleZ: 6 * e }; } },
 
+  /** Lift the right forearm in front of the torso. The wrist trails the
+   * elbow on reversals and the fingers open as the palm turns outward. */
+  "wave-front": { dur: 3, timed: true, expression: "smile", pose: (t) => {
+    const up = envelope(t, 0.22, 0.27);
+    const depth = Math.sin(Math.PI * up) ** 2;
+    const cycle = (t - 0.22) * Math.PI * 8;
+    const swing = envelope(t, 0.32, 0.36);
+    return {
+      ParamWaveLiftR: up, ParamWavePalmR: up >= 0.19 ? 1 : 0,
+      ParamWaveDepthR: depth, ParamWaveSwayR: swing * Math.sin(cycle - 0.55),
+      ParamArmR: 14 * up + 14 * depth, ParamElbowR: 7 * swing * Math.sin(cycle),
+      ParamAngleZ: -5 * up, ParamAngleX: -6 * up, ParamBodyAngleZ: -1.5 * up,
+    };
+  } },
   /** Raised-hand wave as in her reference: elbow low beside the waist, forearm upright, hand at chin height, the
    *  forearm swaying from the elbow. Needs a model whose elbow opens to −170 (dev/iki-pipeline/extend-arms.mjs). */
   "wave-raised": { dur: 3.0, expression: "smile", pose: (t) => {
@@ -249,6 +265,25 @@ export const GESTURES: Record<string, Gesture> = {
     const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
     return { ...foldClap(up, gap), ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
   } },
+  /** The forearms turn towards the viewer mid-lift. Let the elbows spread until
+   * the fingers clear one another, then counter-rotate at the elbows to part
+   * the palms without changing their angle between beats. */
+  "clap-reach": { dur: 2.4, timed: true, expression: "laugh", pose: (t) => {
+    const up = envelope(t, 0.2, 0.2);
+    const spread = 28 * Math.sin(Math.PI * up ** 1.5);
+    // Ease into a short contact so even a 2x frame just off the beat lands.
+    const distance = Math.min(Math.abs(t - 0.35), Math.abs(t - 0.5), Math.abs(t - 0.65));
+    const gap = smoother((distance - 0.008) / (0.075 - 0.008));
+    const open = CLAP_SPREAD * gap * smoother((up - 0.65) / 0.35);
+    return {
+      ParamClapReach: up, ParamClapDepth: smoother(up / 0.58),
+      // The two sprites include the same forearm. Cross-fading makes it translucent.
+      ParamClapPalm: up >= 0.24 ? 1 : 0,
+      ParamArmL: spread + open, ParamArmR: spread + open,
+      ParamElbowL: open, ParamElbowR: open,
+      ParamAngleY: 1.5 * (1 - gap), ParamAngleZ: 3 * up,
+    };
+  } },
   /** The sheepish neck rub: the hand comes up across the chest to the back of the neck (needs the elbow to fold
    *  inward to 170°, dev/iki-pipeline/elbow-in.mjs) and rubs it, head tilted, a sheepish grin. */
   "signature-sheepish": { dur: 3.4, pose: (t) => {
@@ -412,10 +447,15 @@ export function idlePose(t: number, legShift: number, speaking: boolean, speakEn
 }
 
 /** Springs ease offsets in and settle. Lower damping allows a little overshoot. */
+/** Arm channels a timed gesture places itself; stale spring motion from a previous gesture must not add to them. */
+export const ARM_SPRING_PARAMETERS = ["ParamArmL", "ParamArmR", "ParamElbowL", "ParamElbowR"] as const;
+
 export class SpringSet {
   private v = new Map<string, { x: number; vel: number }>();
   /** omegaFor: stiffer springs for light parts (a forearm follows faster than a whole arm). */
   constructor(private omega = 9, private omegaFor: Record<string, number> = {}, private damping = 1) {}
+  /** Forget stored positions and velocities so these channels restart from rest. */
+  reset(ids: Iterable<string>): void { for (const id of ids) this.v.delete(id); }
   step(target: Pose, dt: number): Pose {
     const out: Pose = {};
     const ids = new Set([...Object.keys(target), ...this.v.keys()]);
@@ -434,6 +474,67 @@ export class SpringSet {
     }
     return out;
   }
+}
+
+/** Drop residual arm spring offsets when a timed gesture starts (for example a wave interrupted by a clap).
+ * Non-timed gestures keep the spring value, so their own ease-out is unchanged. */
+export function resetArmSpringsForTimedGesture(springs: SpringSet, timed: boolean): void {
+  if (timed) springs.reset(ARM_SPRING_PARAMETERS);
+}
+
+/** Fraction of a timed gesture over which the previous arm pose blends into its authored pose. */
+export const TIMED_ARM_BLEND = 0.2;
+
+/** Snapshot the arm/elbow offsets displayed before a timed gesture starts. */
+export function captureArmOffsets(target: Pose, timed: Pose): Pose {
+  const out: Pose = {};
+  for (const id of ARM_SPRING_PARAMETERS) {
+    const v = (target[id] ?? 0) + (timed[id] ?? 0);
+    if (Math.abs(v) > 1e-9) out[id] = v;
+  }
+  for (const id of ["ParamWaveLiftR", "ParamWavePalmR", "ParamWaveDepthR", "ParamWaveSwayR"]) {
+    if (timed[id]) out[id] = timed[id];
+  }
+  return out;
+}
+
+/** Blend a timed gesture's arm channels from the previous displayed pose into its authored target.
+ * At t = 0 the arm pose is unchanged (no first-frame snap); by t = rise it equals the authored pose. */
+export function blendTimedArmPose(timed: Pose, from: Pose | undefined, t: number, rise = TIMED_ARM_BLEND): Pose {
+  if (!from || Object.keys(from).length === 0) return timed;
+  const w = smoother(t / rise);
+  if (w >= 1) return timed;
+  const out: Pose = { ...timed };
+  if ("ParamClapReach" in timed) {
+    // Reach already moves both elbows through the rig. Keep that full arc on
+    // the resting side even if the other arm was waving when the clap began.
+    const residual = 1 - smoother(t / (rise * 0.55));
+    for (const id of ARM_SPRING_PARAMETERS) out[id] = (timed[id] ?? 0) + (from[id] ?? 0) * residual;
+    if (from.ParamWaveLiftR || (from.ParamElbowR ?? 0) < -105) {
+      out.ParamArmR = (from.ParamArmR ?? 0) * (1 - w) + CLAP_SPREAD * w;
+      out.ParamElbowR = (from.ParamElbowR ?? 0) * (1 - w) + CLAP_SPREAD * w;
+    }
+    if (from.ParamWaveLiftR) {
+      // The wave and clap share a wrist. Ease between their elbow rotations,
+      // showing just one hand while the fingers close for the first clap.
+      out.ParamWaveLiftR = from.ParamWaveLiftR * (1 - w);
+      out.ParamWaveSwayR = (from.ParamWaveSwayR ?? 0) * (1 - w);
+      out.ParamWaveDepthR = (from.ParamWaveDepthR ?? 0) * residual;
+      out.ParamWavePalmR = from.ParamWavePalmR && w < 0.38 ? 1 : 0;
+    } else if ((from.ParamElbowR ?? 0) < -105) {
+      // A raised wave is near -160°, the clap near +145°. Start one full
+      // turn ahead (same displayed pose) to travel the short arc over the top.
+      out.ParamClapWaveR = 1 - w;
+    }
+    return out;
+  }
+  for (const id of ARM_SPRING_PARAMETERS) {
+    const start = from[id] ?? 0;
+    if (start === 0 && !(id in out)) continue;
+    const end = out[id] ?? 0;
+    out[id] = start + (end - start) * w;
+  }
+  return out;
 }
 
 /** Use the raised variant of a gesture when the model's arm ranges allow it (see dev/iki-pipeline/extend-arms.mjs). */
@@ -469,9 +570,13 @@ export function limitArmLift(pose: Pose, max: number | undefined): Pose {
 export function resolveGesture(name: string, armMax: number, elbowMin: number, elbowMax = 0, has: boolean | ((id: string) => boolean) = false): string {
   const declares = typeof has === "function" ? has : (id: string) => has && id === "ParamChengClapDepth";
   const raised = armMax >= 32 && elbowMin <= -168;
+  if (name === "wave" && declares("ParamWavePalmR") && declares("ParamWaveLiftR")) return "wave-front";
   if (raised && name === "wave") return "wave-raised";
   // Palms meet only with the elbow fold plus a forearm that foreshortens on the way up (Cheng Xiaoshi).
   if (elbowMax >= 168 && declares("ParamChengClapDepth") && name === "clap") return "clap-fold";
+  // Makima, Reze and Rize: a dedicated shoulder-and-elbow clap rig (ParamClapReach/Depth/Palm) with flat
+  // palm twins that meet at chest height.
+  if (declares("ParamClapReach") && declares("ParamClapDepth") && declares("ParamClapPalm") && name === "clap") return "clap-reach";
   // Lu Guang: his right hand turns palm-down (ParamLuPalm) to clap onto his upturned left palm; his chin lift
   // (ParamLuThought) carries the hand-to-face gestures his short forearms can't reach from the elbow.
   if (declares("ParamLuPalm") && name === "clap") return "clap-palm-down";

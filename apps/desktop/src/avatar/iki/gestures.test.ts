@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, foldClap, idlePose, limitArmLift, resolveGesture, restoreBases, softLimit } from "./gestures";
+import { ARM_SPRING_PARAMETERS, CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, blendTimedArmPose, captureArmOffsets, foldClap, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, softLimit } from "./gestures";
 
 /** Iki's standard full-body ranges (as auto-rigged), plus eye openness 0..1. */
 const RANGE: Record<string, [number, number]> = {
@@ -18,6 +18,10 @@ const RANGE: Record<string, [number, number]> = {
   ParamRizeBook: [0, 1],
   ParamChengClap: [0, 1],
   ParamChengClapDepth: [0, 1],
+  ParamClapReach: [0, 1],
+  ParamClapDepth: [0, 1],
+  ParamClapPalm: [0, 1],
+  ParamWaveLiftR: [0, 1], ParamWavePalmR: [0, 1], ParamWaveDepthR: [0, 1], ParamWaveSwayR: [-1, 1],
   ParamLuStudy: [0, 1],
   ParamLuPhoto: [0, 1],
   ParamLuGlow: [0, 1],
@@ -187,6 +191,148 @@ describe("Iki gestures", () => {
     for (const t of [0.35, 0.5, 0.65]) expect(clap(t).ParamElbowL).toBeCloseTo(CLAP_CONTACT, 0);
     for (const t of [0.275, 0.425, 0.575]) expect(clap(t).ParamElbowL).toBeGreaterThan(CLAP_CONTACT + 1.5);
   });
+
+  it("claps Makima, Reze and Rize with the clap-reach rig and parts their palms between beats", () => {
+    const rig = (id: string) => ["ParamClapReach", "ParamClapDepth", "ParamClapPalm", "ParamArmL", "ParamArmR"].includes(id);
+    expect(resolveGesture("clap", 150, -170, 170, rig)).toBe("clap-reach");
+    const clap = GESTURES["clap-reach"].pose;
+    for (const t of [0.35, 0.5, 0.65]) {
+      const p = clap(t);
+      expect(p.ParamClapReach).toBeCloseTo(1, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(1, 2); // the foreshortened forearm angles up to the hands
+      expect(p.ParamClapPalm).toBe(1);
+      expect(p.ParamArmL).toBeCloseTo(0, 3);
+      expect(p.ParamArmR).toBeCloseTo(0, 3);
+    }
+    for (const t of [0.275, 0.425, 0.575]) {
+      const p = clap(t);
+      expect(p.ParamClapReach).toBeCloseTo(1, 2);
+      expect(p.ParamClapDepth).toBeCloseTo(1, 2); // the foreshortened forearm angles up to the hands
+      expect(p.ParamArmL).toBeGreaterThan(2);
+      expect(p.ParamArmR).toBeGreaterThan(2);
+    }
+    expect(clap(0.05).ParamClapPalm).toBe(0);
+    expect(clap(0.05).ParamClapReach).toBeLessThan(0.5);
+    // Switch drawings early in the rise, with the elbows spread before the hands pass the waist.
+    expect(clap(0.1).ParamClapReach).toBeCloseTo(0.5, 5);
+    expect(clap(0.1).ParamClapPalm).toBe(1);
+    expect(clap(0.1).ParamArmL).toBeGreaterThan(10);
+    expect(clap(0.1).ParamArmR).toBeGreaterThan(10);
+    expect(clap(0.05).ParamClapPalm).toBe(0);
+    expect(clap(0.35).ParamArmL).toBeCloseTo(0, 3);
+  });
+
+  it("drops a wave's residual arm spring when a timed clap interrupts it at 2x speed", () => {
+    const springs = new SpringSet(8.5, { ParamElbowL: 20, ParamElbowR: 20 }, 1);
+    const wave = GESTURES["wave-raised"], clap = GESTURES["clap-reach"];
+    const fps = 60, dt = 1 / fps;
+    // Run the wave at 2x (the tuner's speed divides its duration) until its arm is well off rest.
+    const waveDur = wave.dur / 2;
+    for (let frame = 0; frame < waveDur * 0.2 * fps; frame++) {
+      const t = frame / fps / waveDur;
+      const target: Record<string, number> = {};
+      for (const [id, v] of Object.entries(wave.pose(t))) {
+        if (id !== "ParamElbowR") target[id] = v; // wave-raised keeps its forearm on the authored arc (timed)
+      }
+      springs.step(target, dt);
+    }
+    expect(Math.abs(springs.step({}, dt).ParamArmR ?? 0)).toBeGreaterThan(1);
+    // Interrupt with the timed clap at 2x; only a timed move clears the arm spring entries.
+    expect(clap.timed).toBe(true);
+    resetArmSpringsForTimedGesture(springs, clap.timed!);
+    const clapDur = clap.dur / 2;
+    const contactFrame = Math.round(0.35 * clapDur * fps);
+    let springOut: Record<string, number> = {};
+    for (let frame = 0; frame <= contactFrame; frame++) {
+      // clap-reach is timed: every channel is authored, so the spring target is empty.
+      springOut = springs.step({}, dt);
+    }
+    // Evaluate the exact first-contact pose (t = 0.35, 2x speed -> 0.21 s).
+    const contact = clap.pose(0.35);
+    expect(contact.ParamClapReach).toBeCloseTo(1, 5);
+    expect(contact.ParamClapDepth).toBeCloseTo(1, 5);
+    expect(contact.ParamClapPalm).toBe(1);
+    expect(contact.ParamArmR).toBeCloseTo(0, 5);
+    expect(contact.ParamElbowR).toBe(0);
+    const armR = (springOut.ParamArmR ?? 0) + (contact.ParamArmR ?? 0);
+    const elbowR = (springOut.ParamElbowR ?? 0) + (contact.ParamElbowR ?? 0);
+    expect(armR).toBeCloseTo(0, 3);
+    expect(elbowR).toBeCloseTo(0, 3);
+    // Non-timed gestures keep their spring so the wave's own ease-out is preserved.
+    const s = new SpringSet(9);
+    for (let i = 0; i < 30; i++) s.step({ ParamArmR: 20 }, dt);
+    const before = s.step({ ParamArmR: 20 }, dt).ParamArmR!;
+    resetArmSpringsForTimedGesture(s, false);
+    const after = s.step({ ParamArmR: 20 }, dt).ParamArmR!;
+    expect(after).toBeGreaterThan(before);
+    resetArmSpringsForTimedGesture(s, true);
+    expect(s.step({ ParamArmR: 20 }, dt).ParamArmR).toBeLessThan(10);
+    expect(ARM_SPRING_PARAMETERS).toContain("ParamArmR");
+  });
+
+  it.each(["clap-reach", "clap-fold", "clap-palm-down"])(
+    "blends a wave interruption into %s over the rise without a first-frame snap",
+    (name) => {
+      const springs = new SpringSet(8.5, { ParamElbowL: 20, ParamElbowR: 20 }, 1);
+      const wave = GESTURES["wave-raised"], clap = GESTURES[name];
+      const fps = 60, dt = 1 / fps;
+      let previous: Record<string, number> = {};
+      // Run the raised wave at 2x until its arm is well off rest.
+      const waveDur = wave.dur / 2;
+      for (let frame = 0; frame < waveDur * 0.2 * fps; frame++) {
+        const t = frame / fps / waveDur;
+        const target: Record<string, number> = {}, timed: Record<string, number> = {};
+        for (const [id, v] of Object.entries(wave.pose(t))) {
+          if (id === "ParamElbowR") timed[id] = v;
+          else target[id] = v;
+        }
+        const sprung = springs.step(target, dt);
+        previous = captureArmOffsets(sprung, timed);
+      }
+      const from = { ...previous };
+      expect(Math.abs(from.ParamArmR ?? 0)).toBeGreaterThan(1);
+      expect(Math.abs(from.ParamElbowR ?? 0)).toBeGreaterThan(30);
+      expect(clap.timed).toBe(true);
+      // A timed clap clears the residual arm spring, then blends from the displayed pose.
+      resetArmSpringsForTimedGesture(springs, clap.timed!);
+      const clapDur = clap.dur / 2;
+      let prev = from;
+      const firstFrames: number[] = [];
+      let risen: Record<string, number> = {}, risenT = 0;
+      for (let frame = 0; frame <= Math.round(0.25 * clapDur * fps); frame++) {
+        const t = frame / fps / clapDur;
+        const pose: Record<string, number> = { ...blendTimedArmPose(clap.pose(t), from, t) };
+        const sprung = springs.step({}, dt);
+        for (const id of ARM_SPRING_PARAMETERS) {
+          const v = (sprung[id] ?? 0) + (pose[id] ?? 0);
+          if (v !== 0 || id in pose) pose[id] = v;
+        }
+        if (frame < 4) {
+          firstFrames.push(Math.max(...ARM_SPRING_PARAMETERS.map((id) => Math.abs((pose[id] ?? 0) - (prev[id] ?? 0)))));
+        }
+        prev = pose;
+        if (t >= 0.2 && !Object.keys(risen).length) { risen = pose; risenT = t; }
+      }
+      // Frame 0 continues the wave pose exactly; the next frames ease into the clap.
+      expect(firstFrames[0]).toBeLessThan(1e-6);
+      expect(firstFrames[1]).toBeLessThan(3);
+      expect(firstFrames[2]).toBeLessThan(8);
+      expect(Math.max(...firstFrames)).toBeLessThan(25);
+      // By the end of the rise, every arm channel matches the authored clap pose.
+      const authored = clap.pose(risenT);
+      for (const id of ARM_SPRING_PARAMETERS) {
+        expect(risen[id] ?? 0).toBeCloseTo(authored[id] ?? 0, 4);
+      }
+      // Contact (and the rest of the gesture after the rise) is unchanged by the blend.
+      const contact = blendTimedArmPose(clap.pose(0.35), from, 0.35);
+      for (const id of ARM_SPRING_PARAMETERS) {
+        expect(contact[id] ?? 0).toBeCloseTo(clap.pose(0.35)[id] ?? 0, 8);
+      }
+      const first = blendTimedArmPose(clap.pose(0), from, 0);
+      expect(first.ParamArmR ?? 0).toBeCloseTo(from.ParamArmR ?? 0, 8);
+      expect(first.ParamElbowR ?? 0).toBeCloseTo(from.ParamElbowR ?? 0, 8);
+    }
+  );
 
   it("gives Cheng Xiaoshi a tilted, open grin in his sheepish pose", () => {
     const sheepish = GESTURES["signature-sheepish"].pose(0.5);

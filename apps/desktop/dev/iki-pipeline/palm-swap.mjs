@@ -17,20 +17,26 @@
 // Rerunnable: earlier twins / the parameter are replaced.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-const req = createRequire((await import("node:path")).resolve(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
-const sharp = (await import(req.resolve("sharp"))).default;
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
+import { pruneUnreferencedTextures } from "./texture-cleanup.mjs";
+const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
+const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
-// Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> (default: below the cuff's stripe).
-const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")));
+// Flags: --sides=L,R (default both) · --start=<crop row where the hand begins> · --startL/--startR=<per-side row>
+// (default: below the cuff's stripe) · --overlap=<rows of forearm paint to carry behind the bent wrist>.
+const flags = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => { const [k, ...v] = a.slice(2).split("="); return [k, v.join("=")]; }));
 const [file, param = "ParamChengPalm", wristS = "30", handPng] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const SIDES = (flags.sides ?? "L,R").split(",");
+const overlap = flags.overlap !== undefined ? Math.max(0, +flags.overlap) : 0;
 // Padding only matters when the hand is bent off the arm's line; it needs the forearm to be a plain quad to widen.
-const PAD = +wristS ? 120 : 0;
+const PAD = flags.pad !== undefined ? +flags.pad : +wristS ? 120 : 0;
 const wrist = (+wristS * Math.PI) / 180;
 const model = JSON.parse(readFileSync(file, "utf8"));
 model.parameters = model.parameters.filter((p) => p.id !== param);
 model.parameters.push({ id: param, name: "Clap palms (forearm supinated)", min: 0, max: 1, default: 0 });
 model.parts = model.parts.filter((p) => !p.id.endsWith("_palm"));
+pruneUnreferencedTextures(model);
 for (const p of model.parts) if (p.bindings) p.bindings = p.bindings.filter((b) => b.parameter !== param);
 
 const atlasCache = new Map();
@@ -54,16 +60,19 @@ for (const side of SIDES) {
   const blue = (i) => data[i + 3] > 128 && data[i + 2] > data[i] + 25 && data[i + 2] > 90;
   let cuff = 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (blue(at(x, y))) { cuff = y; break; }
-  const start = flags.start ? +flags.start : cuff + 6; // below the cuff's cream edge band
+  const sideStart = flags[`start${side}`];
+  const start = sideStart ? +sideStart : flags.start ? +flags.start : cuff + 6; // below the cuff's cream edge band
   // The wrist's centre, from the opaque run just under the cuff: the hand flips about it.
   let lo = W, hi = -1;
   for (let y = start; y < start + 12; y++) for (let x = 0; x < W; x++) if (data[at(x, y) + 3] > 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
   const axis = (lo + hi) / 2;
 
   // The hand to flip: the painted one, or the replacement drawing (the right arm's is the left's mirror image).
+  // --handL / --handR override it per side (same crop size as that forearm, wrist at its start row).
+  const sideHand = flags[`hand${side}`] ?? handPng;
   let hand = data;
-  if (handPng) {
-    const h = await sharp(handPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (sideHand) {
+    const h = await sharp(sideHand).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const flip = side === "R";
     // Line the drawing's wrist up with this crop's wrist (the drawing's wrist axis, measured the same way).
     let hlo = h.info.width, hhi = -1;
@@ -101,13 +110,52 @@ for (const side of SIDES) {
   const OW = W + 2 * PAD, oat = (x, y) => (y * OW + x) * 4;
   const out = Buffer.alloc(OW * H * 4);
   for (let y = 0; y < start; y++) data.copy(out, oat(PAD, y), at(0, y), at(0, y) + W * 4);
+  // Carry the last forearm row a few rows below the wrist behind the bent hand. The tilted wrist edge
+  // leaves a wedge on one side; this fills it with the forearm's own paint (skin or cuff) without
+  // extending the hand silhouette into a tab, and the hand composites over it.
+  const bgRow = Math.max(0, start - 1);
+  for (let y = start; y < Math.min(H, start + overlap); y++) data.copy(out, oat(PAD, y), at(0, bgRow), at(0, bgRow) + W * 4);
   for (let y = start; y < H; y++) {
     for (let ox = 0; ox < OW; ox++) {
       // Inverse-rotate about the wrist (axis, start) to find where this pixel comes from in the mirrored hand.
       const rx = ox - PAD - axis, ry = y - start;
       const [r, g, b, a] = sample(axis + cos * rx + sin * ry, start - sin * rx + cos * ry);
       const i = oat(ox, y);
-      out[i] = Math.round(r); out[i + 1] = Math.round(g); out[i + 2] = Math.round(b); out[i + 3] = Math.round(a);
+      if (a <= 0) continue;
+      const ba = out[i + 3];
+      if (ba > 0) {
+        const af = a / 255, bf = ba / 255, oa = af + bf * (1 - af);
+        out[i] = Math.round((r * af + out[i] * bf * (1 - af)) / oa);
+        out[i + 1] = Math.round((g * af + out[i + 1] * bf * (1 - af)) / oa);
+        out[i + 2] = Math.round((b * af + out[i + 2] * bf * (1 - af)) / oa);
+        out[i + 3] = Math.round(oa * 255);
+      } else {
+        out[i] = Math.round(r); out[i + 1] = Math.round(g); out[i + 2] = Math.round(b); out[i + 3] = Math.round(a);
+      }
+    }
+  }
+  // A mesh-bent palm has no baked angle or overlap. Match its first row to
+  // the actual wrist, easing back to the painted width over the heel of the hand.
+  if (param === "ParamClapPalm" && !wrist && !overlap) {
+    const span = (y) => {
+      let l = OW, r = -1;
+      for (let x = 0; x < OW; x++) if (out[oat(x, y) + 3] > 128) { l = Math.min(l, x); r = x; }
+      if (r <= l) throw new Error(`Missing wrist on ${side} at row ${y}`);
+      return [l, r];
+    };
+    const [a, b] = span(start - 1);
+    const [c, d] = span(start);
+    const rows = Math.round((H - start) * 0.19);
+    for (let j = 0; j < rows; j++) {
+      const y = start + j, t = j / rows, weight = 1 - t * t * (3 - 2 * t);
+      const l = c + (a - c) * weight, r = d + (b - d) * weight;
+      const row = out.slice(oat(0, y), oat(0, y + 1));
+      const pixels = Buffer.from(row);
+      for (let x = 0; x < OW; x++) {
+        const sx = Math.round(c + (x - l) * (d - c) / (r - l));
+        if (sx >= 0 && sx < OW) pixels.copy(row, x * 4, sx * 4, sx * 4 + 4);
+        else row.fill(0, x * 4, x * 4 + 4);
+      }
     }
   }
   const png = await sharp(out, { raw: { width: OW, height: H, channels: 4 } }).png().toBuffer();
@@ -130,6 +178,6 @@ for (const side of SIDES) {
   twin.bindings = [...(fore.bindings ?? []).filter((b) => b.parameter !== param), { parameter: param, channel: "opacity", from: 0, to: 1 }];
   fore.bindings = [...(fore.bindings ?? []).filter((b) => b.parameter !== param), { parameter: param, channel: "opacity", from: 1, to: 0 }];
   model.parts.push(twin);
-  console.log(`${twin.id}: hand below crop row ${start} flipped about x=${axis.toFixed(1)}, wrist bent ${wristS}°${handPng ? `, hand from ${handPng}` : ""}, shown by ${param}`);
+  console.log(`${twin.id}: hand below crop row ${start} flipped about x=${axis.toFixed(1)}, wrist bent ${wristS}°${sideHand ? `, hand from ${sideHand}` : ""}, shown by ${param}`);
 }
 writeFileSync(file, JSON.stringify(model));

@@ -91,6 +91,9 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-reze.sh
+# Run the clap steps from "Clap for Makima, Reze and Rize" IN PLACE on
+# characters/reze/iki-char/Reze.iki before the cp below. The cp installs that
+# processed rig, so the model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/reze/iki-char/Reze.iki characters/reze/model/Reze.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
@@ -128,6 +131,9 @@ With `IKI_REPO` set to a built Iki checkout, run these commands from the Hikari 
 
 ```sh
 uv run --no-project --with psd-tools bash apps/desktop/dev/iki-pipeline/assemble-rize.sh
+# Run the clap steps from "Clap for Makima, Reze and Rize" IN PLACE on
+# characters/rize/iki-char/Rize.iki before the cp below. The cp installs that
+# processed rig, so the model keeps ParamClapReach/Depth/Palm and both palm twins.
 cp characters/rize/iki-char/Rize.iki characters/rize/model/Rize.iki
 node apps/desktop/scripts/sync-packs.mjs
 ```
@@ -240,6 +246,84 @@ node apps/desktop/scripts/sync-packs.mjs
   Three repeated wave cues also produced one raise and return.
   The idle pose reached eye level about 20.24 s after connecting. A separate
   body-click capture also showed one raise, hold and return.
+
+## Clap for Makima, Reze and Rize
+
+The `clap-reach` gesture brings the hands up in front of the chest, claps three times
+and retraces the lift. The elbows spread as the forearms point toward the viewer.
+At the top, equal shoulder and elbow offsets move the hands apart while preserving
+their angle. A short hold at each contact keeps the clap visible at double speed.
+
+### Rebuild the hands
+
+Run the scripts in `apps/desktop/dev/iki-pipeline` with `IKI_REPO` set. Use a copy
+of the assembled model. The source rigs are `characters/<id>/iki-char/<Name>.iki`
+for Reze and Rize and `characters/makima/iki-char/full/makima.iki` for Makima.
+For a hand-only rebuild on the shipped rig, skip steps 1 and 5 to keep the
+existing contact patches.
+
+1. Run `pose-clap.mjs <model>` to extend both elbows, declare the reach and depth
+   parameters and clear the old clap parts.
+2. Run `clap-hand.mjs <source> <model> <side> <start> <hand.png>` for L and R.
+   Use `characters/cheng-xiaoshi/source/clap-hand.png` as the source. The script
+   removes the cuff and its shadow and matches the skin tone.
+3. Run `palm-swap.mjs <model> ParamClapPalm 0 --handL=L.png --handR=R.png --startL=… --startR=…`.
+   Keep the paint straight. The hand starts at the width of the forearm and
+   widens over the heel of the palm.
+4. Run `clap-solve.mjs <model> --startL=… --startR=… --shoulderL=… --shoulderR=… --swingL=… --swingR=… --sep=… --wristY=… --lean=12.4`.
+   Add `--shoulders=reze` for Reze to cover the collar seams during the lift.
+   The values below use canvas pixels and degrees.
+5. Render rest and contact crops with `render_poses`. Set reach, depth and palm
+   to 1 for contact. For each patch run `armpit-patch.mjs <model> <rest> <contact> <box> <yArm> <yTorso> <side> [colour] --param=ParamClapReach --near=0 --far=1 --id=armpit_clap_<label> --gap`.
+   Use side L for labels L2 and L3.
+6. Run `wave-front.mjs <model>` to fit the open greeting hand to the same wrist.
+7. Install the model in `characters/<id>/model/<Name>.iki`, then run
+   `pnpm -F desktop exec vitest run dev/iki-pipeline/clap-motion.test.mjs dev/iki-pipeline/wave-motion.test.mjs`.
+
+| Model | start L / R | shoulder L / R | swing L / R | sep | wristY |
+|---|---|---|---|---:|---:|
+| Makima | 992 / 990 | -1.557 / 1.096 | -4 / 4 | 166 | 970 |
+| Reze | 938 / 947 | 0.788 / 6.865 | 2 / 16 | 184 | 980 |
+| Rize | 1025 / 1050 | 2.376 / 3.01 | -15 / 7 | 157 | 960 |
+
+| Model | Contact patches (label, box, yArm/yTorso, colour) |
+|---|---|
+| Makima | None |
+| Reze | R `220,600,240,520` 800/805 · L `640,600,240,520` 1050/1055 · L2 `715,700,60,330` 1028/1030 · L3 `715,690,70,175` 862/864 |
+| Rize | R `240,635,178,420` 706/750 `161,158,168` · L `640,635,180,420` 714/760 `169,165,174` |
+
+### What to check
+
+The wrist row is measured from the top of the entire arm texture. Using the same
+fraction of the elbow-to-fingertip mesh places the joint inside the palm.
+`ParamClapDepth` shortens the forearm to the contact length. `ParamClapReach`
+controls the additional shortening mid-lift and turns the fingers about the wrist.
+`ParamClapPalm` selects one drawing at a time so the forearm stays opaque.
+`ParamClapWaveR` lets a raised wave travel the short way to the clap across the
+±180° boundary. Its initial 360° rotation leaves the displayed pose unchanged.
+
+The regression test loads all three shipped models, projects their painted outlines
+through Iki's mesh transforms, and checks separation, contact, triangle orientation
+and the path out of a wave. The preview below uses frames from the desktop renderer.
+
+![Clap at rest, lift, turn, approach, contact and open for Makima, Reze and Rize](../assets/previews/clap-poses.jpg)
+
+### Front-facing wave
+
+Makima, Reze and Rize use `wave-front`. The right forearm folds inward across the
+torso and moves in front of the upper arm and hair. The palm faces the viewer
+with the thumb toward the face. The wrist follows the elbow slightly later as
+the hand changes direction. Rigs without the new controls keep their original wave.
+
+The source drawing `dev/iki-pipeline/wave-palm.png` was generated for Hikari.
+The script fits the wrist width and skin tone to each character, then adds
+a foreground forearm with the same elbow pivot and wrist row as the clap.
+`ParamWaveLiftR` raises the arm, `ParamWaveDepthR` shortens the projected forearm
+mid-lift, and `ParamWaveSwayR` bends the wrist. `ParamWavePalmR` selects the
+open hand and hides the other two drawings. When a clap interrupts the wave,
+the wrist follows the clap's depth before the fingers close.
+
+![Open greeting palms on Makima, Reze and Rize](../assets/previews/wave-front.jpg)
 
 ## Verification that caught real defects
 
