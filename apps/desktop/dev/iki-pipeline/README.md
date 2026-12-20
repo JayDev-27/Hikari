@@ -29,6 +29,7 @@ Needs an Iki checkout built once (`pnpm install && pnpm -r --filter './packages/
 | `pose-clap.mjs <model.iki>` | Prepares the elbow ranges and the reach and depth parameters. Clears old palm and contact patches before a full rebuild |
 | `palm-swap.mjs <model.iki> ParamClapPalm 0 --startL=… --startR=… --handL=… --handR=…` | Creates straight palm twins with the width of each wrist matched to its forearm |
 | `clap-solve.mjs <model.iki> --startL=… --startR=… --shoulderL=… --shoulderR=… --swingL=… --swingR=… --sep=… --wristY=… --lean=12.4` | Splits the mesh at the wrist, aims each forearm, turns the hand and adds the wave transition. Add `--shoulders=reze` for Reze |
+| `wave-front.mjs <model.iki>` | Run after `clap-solve.mjs` to place an open palm in front of the upper arm and hair, aligned to the same wrist |
 | `texture-cleanup.mjs` | Removes embedded textures no part references and remaps part texture indices. Used by `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs` so repeated rebuilds do not accumulate unused textures |
 | `elbow-in.mjs <model.iki> [max=170]` | Lets each forearm fold inward to `max`° (the rig stops at 90°, level across the waist) at the same degrees-per-unit, so existing poses are unchanged; gestures.ts then uses think_chin-fold / facepalm-fold, the hand to the face |
 | `fill-under.mjs <model.iki> <target> <coverIds> [grow=3]` | Refills the target layer's pixels that the matching parts cover at rest (grown by `grow`) with a harmonic fill of the target's own paint: clean lids under the eyes (`face`, `eye_?,iris_?,lash_?,lash_lower_?,glasses`) and a clean neck under the jaw (`body`, `face`); cover ids are comma-separated with `?`/`*` wildcards, shown on blinks and head turns |
@@ -67,7 +68,7 @@ See [Lu Guang's build and verification](../../../../docs/IKI.md#lu-guang).
 
 `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs` prune unreferenced embedded textures
 when they remove old generated parts, so the steps can be rerun on the same rig without
-texture accumulation. The current Reze rig has 10 textures, all referenced after a repeat hand rebuild.
+texture accumulation. The wave rebuild also prunes the previous hand texture.
 
 For the build order, per-character settings, patch coordinates and motion checks, see
 [Clap for Makima, Reze and Rize](../../../../docs/IKI.md#clap-for-makima-reze-and-rize).

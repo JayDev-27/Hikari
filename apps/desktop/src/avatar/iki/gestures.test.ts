@@ -21,6 +21,7 @@ const RANGE: Record<string, [number, number]> = {
   ParamClapReach: [0, 1],
   ParamClapDepth: [0, 1],
   ParamClapPalm: [0, 1],
+  ParamWaveLiftR: [0, 1], ParamWavePalmR: [0, 1], ParamWaveDepthR: [0, 1], ParamWaveSwayR: [-1, 1],
   ParamLuStudy: [0, 1],
   ParamLuPhoto: [0, 1],
   ParamLuGlow: [0, 1],

@@ -276,8 +276,9 @@ existing contact patches.
 5. Render rest and contact crops with `render_poses`. Set reach, depth and palm
    to 1 for contact. For each patch run `armpit-patch.mjs <model> <rest> <contact> <box> <yArm> <yTorso> <side> [colour] --param=ParamClapReach --near=0 --far=1 --id=armpit_clap_<label> --gap`.
    Use side L for labels L2 and L3.
-6. Install the model in `characters/<id>/model/<Name>.iki`, then run
-   `pnpm -F desktop exec vitest run dev/iki-pipeline/clap-motion.test.mjs`.
+6. Run `wave-front.mjs <model>` to fit the open greeting hand to the same wrist.
+7. Install the model in `characters/<id>/model/<Name>.iki`, then run
+   `pnpm -F desktop exec vitest run dev/iki-pipeline/clap-motion.test.mjs dev/iki-pipeline/wave-motion.test.mjs`.
 
 | Model | start L / R | shoulder L / R | swing L / R | sep | wristY |
 |---|---|---|---|---:|---:|
@@ -306,6 +307,23 @@ through Iki's mesh transforms, and checks separation, contact, triangle orientat
 and the path out of a wave. The preview below uses frames from the desktop renderer.
 
 ![Clap at rest, lift, turn, approach, contact and open for Makima, Reze and Rize](../assets/previews/clap-poses.jpg)
+
+### Front-facing wave
+
+Makima, Reze and Rize use `wave-front`. The right forearm folds inward across the
+torso and moves in front of the upper arm and hair. The palm faces the viewer
+with the thumb toward the face. The wrist follows the elbow slightly later as
+the hand changes direction. Rigs without the new controls keep their original wave.
+
+The source drawing `dev/iki-pipeline/wave-palm.png` was generated for Hikari.
+The script fits the wrist width and skin tone to each character, then adds
+a foreground forearm with the same elbow pivot and wrist row as the clap.
+`ParamWaveLiftR` raises the arm, `ParamWaveDepthR` shortens the projected forearm
+mid-lift, and `ParamWaveSwayR` bends the wrist. `ParamWavePalmR` selects the
+open hand and hides the other two drawings. When a clap interrupts the wave,
+the wrist follows the clap's depth before the fingers close.
+
+![Open greeting palms on Makima, Reze and Rize](../assets/previews/wave-front.jpg)
 
 ## Verification that caught real defects
 

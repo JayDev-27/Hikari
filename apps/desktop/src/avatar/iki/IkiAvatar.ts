@@ -324,7 +324,7 @@ export class IkiAvatar implements AvatarController {
     for (const id of Object.keys(life)) life[id] *= idleAmplitude * Math.min(1.2, f.sway);
     // A timed gesture places the arms exactly (palms that must meet), so idle arm sway fades out under it.
     const clapArms = 1 - Math.max(smoother(Math.abs(timed.ParamElbowL ?? 0) / 40), smoother((timed.ParamClapReach ?? 0) / 0.15));
-    const guidedRightArm = Math.max(timed.ParamGlassesReach ?? 0, timed.ParamLuStudy ?? 0,
+    const guidedRightArm = Math.max(smoother((timed.ParamWaveLiftR ?? 0) / 0.15), timed.ParamGlassesReach ?? 0, timed.ParamLuStudy ?? 0,
       timed.ParamLuThought ?? 0, timed.ParamLuFoldR ?? 0);
     const rightArmIdle = clapArms * (1 - guidedRightArm);
     const leftArmIdle = clapArms * (1 - (timed.ParamLuFoldL ?? 0));

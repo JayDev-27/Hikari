@@ -82,6 +82,20 @@ export const GESTURES: Record<string, Gesture> = {
   pout: { dur: 2.0, pose: (t) => { const e = envelope(t); return { ParamAngleZ: -5 * e, ParamAngleX: 8 * e }; } },
   head_pat_react: { dur: 2.2, expression: "smile", pose: (t) => { const e = envelope(t); return { ParamAngleY: -6 * e, ParamAngleZ: 6 * e }; } },
 
+  /** Lift the right forearm in front of the torso. The wrist trails the
+   * elbow on reversals and the fingers open as the palm turns outward. */
+  "wave-front": { dur: 3, timed: true, expression: "smile", pose: (t) => {
+    const up = envelope(t, 0.22, 0.27);
+    const depth = Math.sin(Math.PI * up) ** 2;
+    const cycle = (t - 0.22) * Math.PI * 8;
+    const swing = envelope(t, 0.32, 0.36);
+    return {
+      ParamWaveLiftR: up, ParamWavePalmR: up >= 0.19 ? 1 : 0,
+      ParamWaveDepthR: depth, ParamWaveSwayR: swing * Math.sin(cycle - 0.55),
+      ParamArmR: 14 * up + 14 * depth, ParamElbowR: 7 * swing * Math.sin(cycle),
+      ParamAngleZ: -5 * up, ParamAngleX: -6 * up, ParamBodyAngleZ: -1.5 * up,
+    };
+  } },
   /** Raised-hand wave as in her reference: elbow low beside the waist, forearm upright, hand at chin height, the
    *  forearm swaying from the elbow. Needs a model whose elbow opens to −170 (dev/iki-pipeline/extend-arms.mjs). */
   "wave-raised": { dur: 3.0, expression: "smile", pose: (t) => {
@@ -478,6 +492,9 @@ export function captureArmOffsets(target: Pose, timed: Pose): Pose {
     const v = (target[id] ?? 0) + (timed[id] ?? 0);
     if (Math.abs(v) > 1e-9) out[id] = v;
   }
+  for (const id of ["ParamWaveLiftR", "ParamWavePalmR", "ParamWaveDepthR", "ParamWaveSwayR"]) {
+    if (timed[id]) out[id] = timed[id];
+  }
   return out;
 }
 
@@ -493,12 +510,21 @@ export function blendTimedArmPose(timed: Pose, from: Pose | undefined, t: number
     // the resting side even if the other arm was waving when the clap began.
     const residual = 1 - smoother(t / (rise * 0.55));
     for (const id of ARM_SPRING_PARAMETERS) out[id] = (timed[id] ?? 0) + (from[id] ?? 0) * residual;
-    if ((from.ParamElbowR ?? 0) < -105) {
+    if (from.ParamWaveLiftR || (from.ParamElbowR ?? 0) < -105) {
+      out.ParamArmR = (from.ParamArmR ?? 0) * (1 - w) + CLAP_SPREAD * w;
+      out.ParamElbowR = (from.ParamElbowR ?? 0) * (1 - w) + CLAP_SPREAD * w;
+    }
+    if (from.ParamWaveLiftR) {
+      // The wave and clap share a wrist. Ease between their elbow rotations,
+      // showing just one hand while the fingers close for the first clap.
+      out.ParamWaveLiftR = from.ParamWaveLiftR * (1 - w);
+      out.ParamWaveSwayR = (from.ParamWaveSwayR ?? 0) * (1 - w);
+      out.ParamWaveDepthR = (from.ParamWaveDepthR ?? 0) * residual;
+      out.ParamWavePalmR = from.ParamWavePalmR && w < 0.38 ? 1 : 0;
+    } else if ((from.ParamElbowR ?? 0) < -105) {
       // A raised wave is near -160°, the clap near +145°. Start one full
       // turn ahead (same displayed pose) to travel the short arc over the top.
       out.ParamClapWaveR = 1 - w;
-      out.ParamArmR = (from.ParamArmR ?? 0) * (1 - w) + CLAP_SPREAD * w;
-      out.ParamElbowR = from.ParamElbowR * (1 - w) + CLAP_SPREAD * w;
     }
     return out;
   }
@@ -544,6 +570,7 @@ export function limitArmLift(pose: Pose, max: number | undefined): Pose {
 export function resolveGesture(name: string, armMax: number, elbowMin: number, elbowMax = 0, has: boolean | ((id: string) => boolean) = false): string {
   const declares = typeof has === "function" ? has : (id: string) => has && id === "ParamChengClapDepth";
   const raised = armMax >= 32 && elbowMin <= -168;
+  if (name === "wave" && declares("ParamWavePalmR") && declares("ParamWaveLiftR")) return "wave-front";
   if (raised && name === "wave") return "wave-raised";
   // Palms meet only with the elbow fold plus a forearm that foreshortens on the way up (Cheng Xiaoshi).
   if (elbowMax >= 168 && declares("ParamChengClapDepth") && name === "clap") return "clap-fold";
