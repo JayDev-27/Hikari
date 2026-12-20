@@ -212,9 +212,7 @@ describe("Iki gestures", () => {
     }
     expect(clap(0.05).ParamClapPalm).toBe(0);
     expect(clap(0.05).ParamClapReach).toBeLessThan(0.5);
-    // The hands swap to the short flat palms early in the fast rise (up = 0.4, t ~ 0.085), before the long
-    // hanging hands could sweep across each other, and stay flat while the forearms foreshorten. The
-    // shoulders also spread mid-rise so the hands stay apart at the waist, then close before contact.
+    // Switch drawings early in the rise, with the elbows spread before the hands pass the waist.
     expect(clap(0.1).ParamClapReach).toBeCloseTo(0.5, 5);
     expect(clap(0.1).ParamClapPalm).toBe(1);
     expect(clap(0.1).ParamArmL).toBeGreaterThan(10);
@@ -254,7 +252,7 @@ describe("Iki gestures", () => {
     expect(contact.ParamClapDepth).toBeCloseTo(1, 5);
     expect(contact.ParamClapPalm).toBe(1);
     expect(contact.ParamArmR).toBeCloseTo(0, 5);
-    expect(contact.ParamElbowR).toBeUndefined();
+    expect(contact.ParamElbowR).toBe(0);
     const armR = (springOut.ParamArmR ?? 0) + (contact.ParamArmR ?? 0);
     const elbowR = (springOut.ParamElbowR ?? 0) + (contact.ParamElbowR ?? 0);
     expect(armR).toBeCloseTo(0, 3);

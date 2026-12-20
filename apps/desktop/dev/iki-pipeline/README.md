@@ -26,10 +26,9 @@ Needs an Iki checkout built once (`pnpm install && pnpm -r --filter './packages/
 | `despeck-edges.mjs <model.iki> [--dry]` | Recolours lone light pixels on the alpha edge of dark paint (the last of a light-backdrop "white border" on trousers or hair) to their dark neighbours; areas of light paint and the face's features are never touched, alpha kept |
 | `tone-part.mjs <model.iki> <partId> <gR,gG,gB>` | Scales one painted part's skin pixels by per-channel gains (the ratio of two arms' median skin from render_poses), so a part painted from another picture swaps in without a colour jump; outlines and non-skin paint untouched |
 | `clap-hand.mjs <Cheng clap-hand.png> <model.iki> <side> <startRow> <out.png> [r,g,b]` | Builds a flat, fingers-together clap hand for one forearm crop from Cheng Xiaoshi's painted hand (with Cheng's painted cuff cropped off), recoloured to this character's skin and lined up on the wrist axis |
-| `pose-clap.mjs <model.iki> --contactY=.. --sep=.. --wristDeg=.. --startL=.. --startR=.. [--depthPx=..] [--flat]` | Solves each two-bone arm chain so the flat palms meet at chest height on `ParamClapReach`, extends the elbows to ±170° and adds the `ParamClapDepth` forearm foreshortening warp; rerunnable. Removes old `_palm` twins and `armpit_clap_*` patches and prunes their unreferenced textures, so run it before `palm-swap.mjs` |
-| `palm-swap.mjs <model.iki> ParamClapPalm <wristDeg> [--startL=..] [--startR=..] [--pad=..] [--handL=..] [--handR=..] [--overlap=..]` | Adds the mirrored, wrist-bent palm twins and `ParamClapPalm` bindings. Run after `pose-clap.mjs` so the final model keeps both `_palm` twins; `--overlap=48` carries the last forearm row behind the bent wrist to close the seam without gaps or stray cuff pieces. Removes old `_palm` twins and prunes their unreferenced textures before adding replacements |
-| `clap-solve.mjs <model.iki> --angle=40 --contactY=.. --sep=.. --startL=.. --startR=.. [--dxL/--dyL/--dxR/--dyR=..]` | Re-aims the clap so the forearms angle up from the elbows: fixes the forearm direction at contact, foreshortens the forearm to fit on `ParamClapDepth` (mesh split at the wrist, so the hand moves whole) and replaces the `ParamClapReach` rotations. Run after `palm-swap.mjs` |
-| `clap-calibrate.mjs <src.iki> <out.iki> <clap-solve flags…>` | Runs `clap-solve.mjs`, probes where each palm twin's palm centre lands at contact with iki's `probe_rig`, and corrects the aim until both palms are within 2 px; prints the `--dx/--dy` flags |
+| `pose-clap.mjs <model.iki>` | Prepares the elbow ranges and the reach and depth parameters. Clears old palm and contact patches before a full rebuild |
+| `palm-swap.mjs <model.iki> ParamClapPalm 0 --startL=… --startR=… --handL=… --handR=…` | Creates straight palm twins with the width of each wrist matched to its forearm |
+| `clap-solve.mjs <model.iki> --startL=… --startR=… --shoulderL=… --shoulderR=… --swingL=… --swingR=… --sep=… --wristY=… --lean=12.4` | Splits the mesh at the wrist, aims each forearm, turns the hand and adds the wave transition. Add `--shoulders=reze` for Reze |
 | `texture-cleanup.mjs` | Removes embedded textures no part references and remaps part texture indices. Used by `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs` so repeated rebuilds do not accumulate unused textures |
 | `elbow-in.mjs <model.iki> [max=170]` | Lets each forearm fold inward to `max`° (the rig stops at 90°, level across the waist) at the same degrees-per-unit, so existing poses are unchanged; gestures.ts then uses think_chin-fold / facepalm-fold, the hand to the face |
 | `fill-under.mjs <model.iki> <target> <coverIds> [grow=3]` | Refills the target layer's pixels that the matching parts cover at rest (grown by `grow`) with a harmonic fill of the target's own paint: clean lids under the eyes (`face`, `eye_?,iris_?,lash_?,lash_lower_?,glasses`) and a clean neck under the jaw (`body`, `face`); cover ids are comma-separated with `?`/`*` wildcards, shown on blinks and head turns |
@@ -68,19 +67,7 @@ See [Lu Guang's build and verification](../../../../docs/IKI.md#lu-guang).
 
 `pose-clap.mjs`, `palm-swap.mjs` and `armpit-patch.mjs` prune unreferenced embedded textures
 when they remove old generated parts, so the steps can be rerun on the same rig without
-texture accumulation (two consecutive rebuilds of Reze kept 8 textures and 0 orphans).
+texture accumulation. The current Reze rig has 10 textures, all referenced after a repeat hand rebuild.
 
-`clap-hand.mjs`, `pose-clap.mjs`, `palm-swap.mjs`, `clap-solve.mjs` (via `clap-calibrate.mjs`) and `armpit-patch.mjs --gap` add the
-chest-height palm-to-palm clap to Makima, Reze and Rize on top of their existing rigs. Run
-them in place on the assembled rig before copying it to `characters/<id>/model/<Name>.iki`:
-Reze and Rize use `characters/<id>/iki-char/<Name>.iki`; Makima uses
-`characters/makima/iki-char/full/makima.iki` from `assemble-makima.sh`. In this order:
-`clap-hand.mjs` builds flat, fingers-together hand drawings from Cheng
-Xiaoshi's painted `characters/cheng-xiaoshi/source/clap-hand.png`; `pose-clap.mjs` aims the
-palms together with `ParamClapReach` and foreshortens the forearms with `ParamClapDepth`;
-`palm-swap.mjs` then regenerates the final `_palm` twins and `ParamClapPalm` bindings with
-`--handL/--handR` and `--overlap=48`; `armpit-patch.mjs --gap` fills the shoulder gap opened
-during the reach. Verify the final model still has both `forearm_L_palm` and
-`forearm_R_palm` parts and their `ParamClapPalm` bindings. The final six-pose contact sheet
-is `assets/previews/clap-poses.jpg`. See
+For the build order, per-character settings, patch coordinates and motion checks, see
 [Clap for Makima, Reze and Rize](../../../../docs/IKI.md#clap-for-makima-reze-and-rize).

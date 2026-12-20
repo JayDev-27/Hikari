@@ -29,6 +29,8 @@ export interface Gesture {
   timed?: boolean;
 }
 
+const CLAP_SPREAD = 8;
+
 /** Cheng Xiaoshi's clap, measured on render_poses with his palm-side hands in (ParamChengPalm 1: flat, fingers
  *  together, wrists bent so the hands stand straight up): at elbow 124° (forearm full length) his palms press flat
  *  and straight together in front of his chest, fingers up; at 132°, slightly foreshortened, they are a hand's
@@ -249,33 +251,23 @@ export const GESTURES: Record<string, Gesture> = {
     const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
     return { ...foldClap(up, gap), ParamAngleY: 1.5 * beat * (1 - gap), ParamAngleZ: 3 * up };
   } },
-  /** clap on the clap rig of Makima, Reze and Rize (dev/iki-pipeline/pose-clap.mjs): the shoulders and elbows
-   *  swing both arms up to chest height on ParamClapReach, the forearms foreshorten on ParamClapDepth while they
-   *  rise, and the hands swap to flat palm twins on ParamClapPalm. The swap happens early in the fast rise, where
-   *  the hands are fully foreshortened and still well apart, so the long hanging hands never sweep across each
-   *  other before the short flat hands meet; a small shoulder spread on the way up keeps the hands apart
-   *  at the waist until they rise, and at contact the palms press flat together. Between beats a small
-   *  shoulder lift (ParamArmL/R) parts them without tilting or crossing the hands. */
+  /** The forearms turn towards the viewer mid-lift. Let the elbows spread until
+   * the fingers clear one another, then counter-rotate at the elbows to part
+   * the palms without changing their angle between beats. */
   "clap-reach": { dur: 2.4, timed: true, expression: "laugh", pose: (t) => {
-    const up = smoother(t / 0.2) * smoother((1 - t) / 0.2);
-    const top = smoother((up - 0.75) / 0.25);
-    const beat = smoother((t - 0.2) / 0.04) * smoother((0.8 - t) / 0.04);
-    // Contact at t = 0.35, 0.5, 0.65; the palms part cleanly between claps.
-    const gap = 1 - beat * (1 - Math.abs(Math.sin(Math.PI * (t - 0.2) / 0.15)));
-    // Shoulders spread a little during the middle of the rise so the hands stay apart at the waist,
-    // then close by the top; the beat lift parts the palms only between contacts.
-    const spread = 20 * smoother(up / 0.5) * (1 - top);
-    const open = 7 * gap * top + spread;
+    const up = envelope(t, 0.2, 0.2);
+    const spread = 28 * Math.sin(Math.PI * up ** 1.5);
+    // Ease into a short contact so even a 2x frame just off the beat lands.
+    const distance = Math.min(Math.abs(t - 0.35), Math.abs(t - 0.5), Math.abs(t - 0.65));
+    const gap = smoother((distance - 0.008) / (0.075 - 0.008));
+    const open = CLAP_SPREAD * gap * smoother((up - 0.65) / 0.35);
     return {
-      ParamClapReach: up,
-      // Held through contact: the clap rig (dev/iki-pipeline/clap-solve.mjs) aims the shortened forearm, so the
-      // forearms angle up from the elbows to the hands as seen from the front.
-      ParamClapDepth: smoother(up / 0.3),
-      ParamClapPalm: smoother((up - 0.4) / 0.03),
-      ParamArmL: open,
-      ParamArmR: open,
-      ParamAngleY: 1.5 * beat * (1 - gap),
-      ParamAngleZ: 3 * up,
+      ParamClapReach: up, ParamClapDepth: smoother(up / 0.58),
+      // The two sprites include the same forearm. Cross-fading makes it translucent.
+      ParamClapPalm: up >= 0.24 ? 1 : 0,
+      ParamArmL: spread + open, ParamArmR: spread + open,
+      ParamElbowL: open, ParamElbowR: open,
+      ParamAngleY: 1.5 * (1 - gap), ParamAngleZ: 3 * up,
     };
   } },
   /** The sheepish neck rub: the hand comes up across the chest to the back of the neck (needs the elbow to fold
@@ -496,6 +488,20 @@ export function blendTimedArmPose(timed: Pose, from: Pose | undefined, t: number
   const w = smoother(t / rise);
   if (w >= 1) return timed;
   const out: Pose = { ...timed };
+  if ("ParamClapReach" in timed) {
+    // Reach already moves both elbows through the rig. Keep that full arc on
+    // the resting side even if the other arm was waving when the clap began.
+    const residual = 1 - smoother(t / (rise * 0.55));
+    for (const id of ARM_SPRING_PARAMETERS) out[id] = (timed[id] ?? 0) + (from[id] ?? 0) * residual;
+    if ((from.ParamElbowR ?? 0) < -105) {
+      // A raised wave is near -160°, the clap near +145°. Start one full
+      // turn ahead (same displayed pose) to travel the short arc over the top.
+      out.ParamClapWaveR = 1 - w;
+      out.ParamArmR = (from.ParamArmR ?? 0) * (1 - w) + CLAP_SPREAD * w;
+      out.ParamElbowR = from.ParamElbowR * (1 - w) + CLAP_SPREAD * w;
+    }
+    return out;
+  }
   for (const id of ARM_SPRING_PARAMETERS) {
     const start = from[id] ?? 0;
     if (start === 0 && !(id in out)) continue;

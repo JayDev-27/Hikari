@@ -53,6 +53,8 @@ for (let y = y0; y <= y1; y++) {
   }
   if (opaque && skinPx / opaque >= 0.45) { y0 = y; break; }
 }
+// Discard the donor cuff's shadow and the small outline sticking out beyond it.
+y0 += Math.round((y1 - y0) * 0.07);
 const handW = x1 - x0 + 1, handH = y1 - y0 + 1;
 validateHandBounds(handW, handH, "source hand");
 const sw = src.info.width;

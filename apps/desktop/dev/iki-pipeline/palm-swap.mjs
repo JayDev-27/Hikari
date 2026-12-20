@@ -134,6 +134,30 @@ for (const side of SIDES) {
       }
     }
   }
+  // A mesh-bent palm has no baked angle or overlap. Match its first row to
+  // the actual wrist, easing back to the painted width over the heel of the hand.
+  if (param === "ParamClapPalm" && !wrist && !overlap) {
+    const span = (y) => {
+      let l = OW, r = -1;
+      for (let x = 0; x < OW; x++) if (out[oat(x, y) + 3] > 128) { l = Math.min(l, x); r = x; }
+      if (r <= l) throw new Error(`Missing wrist on ${side} at row ${y}`);
+      return [l, r];
+    };
+    const [a, b] = span(start - 1);
+    const [c, d] = span(start);
+    const rows = Math.round((H - start) * 0.19);
+    for (let j = 0; j < rows; j++) {
+      const y = start + j, t = j / rows, weight = 1 - t * t * (3 - 2 * t);
+      const l = c + (a - c) * weight, r = d + (b - d) * weight;
+      const row = out.slice(oat(0, y), oat(0, y + 1));
+      const pixels = Buffer.from(row);
+      for (let x = 0; x < OW; x++) {
+        const sx = Math.round(c + (x - l) * (d - c) / (r - l));
+        if (sx >= 0 && sx < OW) pixels.copy(row, x * 4, sx * 4, sx * 4 + 4);
+        else row.fill(0, x * 4, x * 4 + 4);
+      }
+    }
+  }
   const png = await sharp(out, { raw: { width: OW, height: H, channels: 4 } }).png().toBuffer();
   const index = model.textures.length;
   model.textures.push({ source: `data:image/png;base64,${png.toString("base64")}` });
