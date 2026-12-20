@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARM_SPRING_PARAMETERS, CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, foldClap, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, softLimit } from "./gestures";
+import { ARM_SPRING_PARAMETERS, CLAP_CONTACT, CLAP_OPEN, CLAP_OPEN_DEPTH, GESTURES, SpringSet, addPoses, applyOffsets, blendTimedArmPose, captureArmOffsets, foldClap, idlePose, limitArmLift, resetArmSpringsForTimedGesture, resolveGesture, restoreBases, softLimit } from "./gestures";
 
 /** Iki's standard full-body ranges (as auto-rigged), plus eye openness 0..1. */
 const RANGE: Record<string, [number, number]> = {
@@ -270,6 +270,70 @@ describe("Iki gestures", () => {
     expect(s.step({ ParamArmR: 20 }, dt).ParamArmR).toBeLessThan(10);
     expect(ARM_SPRING_PARAMETERS).toContain("ParamArmR");
   });
+
+  it.each(["clap-reach", "clap-fold", "clap-palm-down"])(
+    "blends a wave interruption into %s over the rise without a first-frame snap",
+    (name) => {
+      const springs = new SpringSet(8.5, { ParamElbowL: 20, ParamElbowR: 20 }, 1);
+      const wave = GESTURES["wave-raised"], clap = GESTURES[name];
+      const fps = 60, dt = 1 / fps;
+      let previous: Record<string, number> = {};
+      // Run the raised wave at 2x until its arm is well off rest.
+      const waveDur = wave.dur / 2;
+      for (let frame = 0; frame < waveDur * 0.2 * fps; frame++) {
+        const t = frame / fps / waveDur;
+        const target: Record<string, number> = {}, timed: Record<string, number> = {};
+        for (const [id, v] of Object.entries(wave.pose(t))) {
+          if (id === "ParamElbowR") timed[id] = v;
+          else target[id] = v;
+        }
+        const sprung = springs.step(target, dt);
+        previous = captureArmOffsets(sprung, timed);
+      }
+      const from = { ...previous };
+      expect(Math.abs(from.ParamArmR ?? 0)).toBeGreaterThan(1);
+      expect(Math.abs(from.ParamElbowR ?? 0)).toBeGreaterThan(30);
+      expect(clap.timed).toBe(true);
+      // A timed clap clears the residual arm spring, then blends from the displayed pose.
+      resetArmSpringsForTimedGesture(springs, clap.timed!);
+      const clapDur = clap.dur / 2;
+      let prev = from;
+      const firstFrames: number[] = [];
+      let risen: Record<string, number> = {}, risenT = 0;
+      for (let frame = 0; frame <= Math.round(0.25 * clapDur * fps); frame++) {
+        const t = frame / fps / clapDur;
+        const pose: Record<string, number> = { ...blendTimedArmPose(clap.pose(t), from, t) };
+        const sprung = springs.step({}, dt);
+        for (const id of ARM_SPRING_PARAMETERS) {
+          const v = (sprung[id] ?? 0) + (pose[id] ?? 0);
+          if (v !== 0 || id in pose) pose[id] = v;
+        }
+        if (frame < 4) {
+          firstFrames.push(Math.max(...ARM_SPRING_PARAMETERS.map((id) => Math.abs((pose[id] ?? 0) - (prev[id] ?? 0)))));
+        }
+        prev = pose;
+        if (t >= 0.2 && !Object.keys(risen).length) { risen = pose; risenT = t; }
+      }
+      // Frame 0 continues the wave pose exactly; the next frames ease into the clap.
+      expect(firstFrames[0]).toBeLessThan(1e-6);
+      expect(firstFrames[1]).toBeLessThan(3);
+      expect(firstFrames[2]).toBeLessThan(8);
+      expect(Math.max(...firstFrames)).toBeLessThan(25);
+      // By the end of the rise, every arm channel matches the authored clap pose.
+      const authored = clap.pose(risenT);
+      for (const id of ARM_SPRING_PARAMETERS) {
+        expect(risen[id] ?? 0).toBeCloseTo(authored[id] ?? 0, 4);
+      }
+      // Contact (and the rest of the gesture after the rise) is unchanged by the blend.
+      const contact = blendTimedArmPose(clap.pose(0.35), from, 0.35);
+      for (const id of ARM_SPRING_PARAMETERS) {
+        expect(contact[id] ?? 0).toBeCloseTo(clap.pose(0.35)[id] ?? 0, 8);
+      }
+      const first = blendTimedArmPose(clap.pose(0), from, 0);
+      expect(first.ParamArmR ?? 0).toBeCloseTo(from.ParamArmR ?? 0, 8);
+      expect(first.ParamElbowR ?? 0).toBeCloseTo(from.ParamElbowR ?? 0, 8);
+    }
+  );
 
   it("gives Cheng Xiaoshi a tilted, open grin in his sheepish pose", () => {
     const sheepish = GESTURES["signature-sheepish"].pose(0.5);

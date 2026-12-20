@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { pruneUnreferencedTextures } from "./texture-cleanup.mjs";
 
 const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
 const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
@@ -55,6 +56,7 @@ for (const d of model.deformers) {
   if (d.bindings) d.bindings = d.bindings.filter((b) => !PARAMS.includes(b.parameter));
 }
 model.parts = model.parts.filter((p) => !p.id.endsWith("_palm") && !p.id.startsWith("armpit_clap_"));
+pruneUnreferencedTextures(model);
 for (const p of model.parts) {
   if (p.warps) p.warps = p.warps.filter((w) => !PARAMS.includes(w.parameter));
   if (p.bindings) p.bindings = p.bindings.filter((b) => !PARAMS.includes(b.parameter));

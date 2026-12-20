@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { pruneUnreferencedTextures } from "./texture-cleanup.mjs";
 const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
 const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
@@ -35,6 +36,7 @@ const model = JSON.parse(readFileSync(file, "utf8"));
 model.parameters = model.parameters.filter((p) => p.id !== param);
 model.parameters.push({ id: param, name: "Clap palms (forearm supinated)", min: 0, max: 1, default: 0 });
 model.parts = model.parts.filter((p) => !p.id.endsWith("_palm"));
+pruneUnreferencedTextures(model);
 for (const p of model.parts) if (p.bindings) p.bindings = p.bindings.filter((b) => b.parameter !== param);
 
 const atlasCache = new Map();

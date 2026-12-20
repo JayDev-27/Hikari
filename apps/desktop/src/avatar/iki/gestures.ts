@@ -474,6 +474,35 @@ export function resetArmSpringsForTimedGesture(springs: SpringSet, timed: boolea
   if (timed) springs.reset(ARM_SPRING_PARAMETERS);
 }
 
+/** Fraction of a timed gesture over which the previous arm pose blends into its authored pose. */
+export const TIMED_ARM_BLEND = 0.2;
+
+/** Snapshot the arm/elbow offsets displayed before a timed gesture starts. */
+export function captureArmOffsets(target: Pose, timed: Pose): Pose {
+  const out: Pose = {};
+  for (const id of ARM_SPRING_PARAMETERS) {
+    const v = (target[id] ?? 0) + (timed[id] ?? 0);
+    if (Math.abs(v) > 1e-9) out[id] = v;
+  }
+  return out;
+}
+
+/** Blend a timed gesture's arm channels from the previous displayed pose into its authored target.
+ * At t = 0 the arm pose is unchanged (no first-frame snap); by t = rise it equals the authored pose. */
+export function blendTimedArmPose(timed: Pose, from: Pose | undefined, t: number, rise = TIMED_ARM_BLEND): Pose {
+  if (!from || Object.keys(from).length === 0) return timed;
+  const w = smoother(t / rise);
+  if (w >= 1) return timed;
+  const out: Pose = { ...timed };
+  for (const id of ARM_SPRING_PARAMETERS) {
+    const start = from[id] ?? 0;
+    if (start === 0 && !(id in out)) continue;
+    const end = out[id] ?? 0;
+    out[id] = start + (end - start) * w;
+  }
+  return out;
+}
+
 /** Use the raised variant of a gesture when the model's arm ranges allow it (see dev/iki-pipeline/extend-arms.mjs). */
 /** Soft upper limit: unchanged below 60 % of max, then eased so it approaches max without a hard stop. */
 export function softLimit(v: number, max: number): number {

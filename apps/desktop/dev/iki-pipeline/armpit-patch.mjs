@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
+import { pruneUnreferencedTextures } from "./texture-cleanup.mjs";
 const req = createRequire(resolvePath(process.env.IKI_REPO ?? "../iki") + "/packages/mcp/package.json");
 const sharp = (await import(pathToFileURL(req.resolve("sharp")).href)).default;
 
@@ -97,6 +98,7 @@ const png = await sharp(out, { raw: { width: pw, height: ph, channels: 4 } }).pn
 const model = JSON.parse(readFileSync(modelFile, "utf8"));
 const id = flags.id ?? `armpit_${side}`;
 model.parts = model.parts.filter((p) => p.id !== id); // rerunnable
+pruneUnreferencedTextures(model);
 const cw = pw / s, ch = ph / s, cxm = CX + (x0 + x1 + 1) / 2 / s, cym = CY + (y0 + y1 + 1) / 2 / s;
 const index = model.textures.length; model.textures.push({ source: `data:image/png;base64,${png.toString("base64")}` });
 const elbowOrder = model.parts.find((p) => p.id === `elbow_${side}`)?.order ?? 5;

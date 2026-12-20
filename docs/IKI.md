@@ -309,8 +309,13 @@ keeps the hands upright and parallel instead of tilting or crossing them. On the
 shoulders spread a little (`14°` mid-rise) so the hands rise apart at the waist, and the
 palm twins swap in early in the fast rise. `IkiAvatar.ts` fades the idle arm sway out while
 `ParamClapReach` is above zero and resets residual arm spring entries when a timed gesture
-starts, so a wave interrupted by a clap cannot tilt the shoulders or keep an elbow folded at
-contact.
+starts. To avoid a snap when a timed clap interrupts a wave, it snapshots the displayed
+arm/elbow offsets and blends them into the authored timed pose over the first 20% of the
+gesture (`blendTimedArmPose`); contact and the rest of the gesture keep the authored pose.
+This shared path is covered for `clap-reach`, Cheng's `clap-fold` and Lu's `clap-palm-down`.
+
+All rebuild scripts remove unreferenced embedded textures after removing old generated parts
+(`texture-cleanup.mjs`), so the steps can be rerun without accumulating unused textures.
 
 Verification: the rest render of each updated model is pixel-identical to its base model
 (0 differing channel values in the 720×661 rest crop). The final six-pose sequence (rest,
