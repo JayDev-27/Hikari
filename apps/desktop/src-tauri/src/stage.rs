@@ -124,6 +124,14 @@ fn macos_float(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Default parking point in logical coordinates, constrained to the monitor work area.
+/// The native window manager owns actual dragging; this function only guards startup parking.
+fn parked_origin(ax: f64, ay: f64, aw: f64, ah: f64, ww: f64, wh: f64) -> (f64, f64) {
+    let max_x = (ax + aw - ww).max(ax);
+    let max_y = (ay + ah - wh).max(ay);
+    ((ax + aw - ww - 24.0).clamp(ax, max_x), (ay + ah - wh).clamp(ay, max_y))
+}
+
 /// Park the stage bottom-right of the primary display, above the Dock.
 ///
 /// Works in **logical points**: with mixed-DPI displays (e.g. a 2x Retina plus
@@ -146,9 +154,8 @@ pub fn park<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     let size = window
         .outer_size()?
         .to_logical::<f64>(window.scale_factor()?);
-    let x = ax + aw - size.width - 24.0;
-    let y = ay + ah - size.height;
-    window.set_position(tauri::LogicalPosition::new(x.max(ax), y.max(ay)))
+    let (x, y) = parked_origin(ax, ay, aw, ah, size.width, size.height);
+    window.set_position(tauri::LogicalPosition::new(x, y))
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -275,4 +282,20 @@ fn spawn_cursor_poll<R: Runtime>(window: WebviewWindow<R>, state: Arc<StageState
             std::thread::sleep(Duration::from_millis(if near || recent { 33 } else { 125 }));
         }
     });
+}
+
+#[cfg(test)]
+mod parking_tests {
+    use super::parked_origin;
+
+    #[test]
+    fn fits_stage_at_bottom_right_inside_work_area() {
+        assert_eq!(parked_origin(0.0, 30.0, 1440.0, 870.0, 360.0, 450.0), (1056.0, 450.0));
+    }
+
+    #[test]
+    fn clamps_stage_on_tiny_or_offset_displays() {
+        assert_eq!(parked_origin(100.0, 40.0, 250.0, 200.0, 360.0, 450.0), (100.0, 40.0));
+        assert_eq!(parked_origin(-1200.0, 20.0, 900.0, 700.0, 400.0, 500.0), (-724.0, 220.0));
+    }
 }

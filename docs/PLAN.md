@@ -18,11 +18,77 @@ Status legend: ✅ done · 🟡 in progress · ⬜ not started
 
 - [x] Cubism Core installed (SDK 5-r.5, Core 6 + compat shim); Hiyori renders transparently on the stage; mock turn plays (AudioContext running), mouth follows phonemes, captions track audio.
 - [x] Hover / per-pixel click-through tested with the real cursor (fixed a one-event lag).
-- [ ] Needs a person: drag her, click/pat reactions, eye-follow, ⌥Space barge-in.
+- [ ] Needs a person: drag her, click/pat reactions, eye-follow, ⌥Space barge-in. See [Issue #75 macOS hands-on checklist](#issue-75--macos-hands-on-interaction-checklist). **Physical checks pending** (no real-Mac observations submitted).
 - [x] A/V sync: `pnpm -F desktop avsync` — pass at −1.4 / +6.9 ms (Bluetooth, 30 fps) and +16.3 ms at 60 fps (2026-11-28, Bluetooth, output latency 160 ms, jitter 0.3 ms); target ±40 ms. Fixed 3 sync bugs. 120 Hz needs a ProMotion display; acoustic mode (`avsync --mic`, mic or loopback) is implemented in #28 — real-device numbers still to record.
 - [x] `apps/desktop/dev/protocol-console` for B (§12.3): interactive + one-shot `--say`/`--wav`, schema validation, latency report, TTS WAV capture.
 - [x] Idle FPS throttling: 60 active / 30 idle / 0 hidden. Release idle CPU 37.2 % → 24.7 % (M2). Fixed 3 production-only bugs (CSP eval, blob-worker textures, tauri:// URL resolution).
 - [x] Tag `m0` once B's mock server drives the mouth. Tagged 2026-12-02 on `40a6f88` (#65): the core (`hikari-core`, real or `--engines mock`) drives captions, lip sync and expressions in the app.
+
+## Issue #75 — macOS hands-on interaction checklist
+
+**Scope approved by maintainer:** automated regressions where feasible, followed by actual
+Mac testing before #75 can be closed. Added 2026-12-23; **no Mac testing has been performed
+for this checklist**. Do not interpret passing unit tests as physical-device verification.
+
+### Automated coverage (not a hardware pass)
+
+- `apps/desktop/src/stage/runtime.test.ts`: native drag-start delegation; tap hit-testing
+  and click reaction only on visible pixels; cursor-to-gaze normalization and -1..1 clamping;
+  transparent-area click-through including 60 ms leave hysteresis; and PTT barge-in
+  stopping playback/clearing mouth state before mic start and notifying the core.
+- `apps/desktop/src-tauri/src/stage.rs`: native default parking bounds in logical
+  coordinates, including a small display and an offset external monitor.
+- Run `pnpm -F desktop test`, `pnpm -F desktop typecheck`, and
+  `cd apps/desktop/src-tauri && cargo test parking_tests` where Rust dependencies
+  and the host toolchain are available. Record the exact result in the PR.
+- **Not covered by unit tests:** real drag smoothness, whether a dragged window stays
+  on every monitor, saved position across app relaunch, distinct head-pat motions,
+  real 3D/Live2D gaze settling, hardware click-through, and audible interruption
+  within 500 ms. Startup currently uses `park()`; restart-position persistence
+  must be checked independently, not inferred from the parking tests.
+
+### Real-Mac run sheet — all observations pending
+
+Tester: **pending** · Date/time: **pending** · Mac model/CPU: **pending** ·
+macOS version: **pending** · Display layout/scaling: **pending** ·
+Hikari commit: **pending** · Permission status: **pending**.
+
+1. Install with `pnpm install`, fetch authorized Live2D assets using
+   `pnpm -F desktop fetch:assets --sdk <CubismSdkForWeb zip>`, then run
+   `pnpm dev`. Never commit the proprietary Cubism SDK or model assets.
+2. Test one **Live2D** character (for example Hiyori, if installed) and
+   one **Iki** character (for example Reze, if installed). Record the exact pack
+   names, renderer and SDK version. Start without a core for mock turns, then
+   start `cd core && uv run hikari-core --engines mock` for protocol turns.
+3. **Drag** each character slowly and rapidly across screen corners and, if
+   available, a second monitor. Observe jitter, visibility, drag release and
+   focus. Quit fully, relaunch, and compare the saved coordinates; log any reset
+   or off-screen placement. Note that a startup park is **not** position persistence.
+4. **Click / pat** visible head, torso and transparent pixels separately.
+   Record each named reaction and whether clicks on transparent pixels reach
+   the application beneath Hikari. Test repeated fast crossings.
+5. **Eye-follow** move the cursor slowly and quickly around the face,
+   across all corners and outside the window. Stop, then check whether head
+   and gaze settle smoothly without oscillating or sticking.
+6. **Barge-in** while she is audibly speaking, press and hold **⌥Space**;
+   measure the delay until audio stops (target around **500 ms or less**),
+   confirm mic/listening starts, speak, and release. Repeat with and without
+   the mock core, and note whether an interrupted reply resumes unexpectedly.
+7. Capture a short recording where permitted, redact personal material and
+   logs, and file one issue per reproducible bug with precise reproduction steps,
+   expected/actual behavior, pack, OS, and a recording link if available.
+
+| Check | Live2D | Iki | Notes / recording |
+|---|---|---|---|
+| Drag smooth, on screen, persists after restart | **PENDING** | **PENDING** | — |
+| Click and pat reactions distinct | **PENDING** | **PENDING** | — |
+| Transparent area passes clicks through | **PENDING** | **PENDING** | — |
+| Eye and head track cursor, then settle | **PENDING** | **PENDING** | — |
+| ⌥Space interrupts speech ≤ 500 ms and listens | **PENDING** | **PENDING** | — |
+
+Fill every cell with **PASS / FAIL / BLOCKED**, add date, Mac model and macOS
+version above, and link any bug issues. Keep #75 open until an actual Mac tester
+has completed and recorded both character runs.
 
 ## Open questions
 
