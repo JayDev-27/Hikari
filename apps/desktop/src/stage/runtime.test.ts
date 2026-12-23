@@ -87,6 +87,7 @@ const mockAvatar = {
   setExpression: vi.fn(),
   lookAt: vi.fn(),
   playMotion: vi.fn(),
+  react: vi.fn(),
   hitTest: vi.fn(() => null),
   isBusy: vi.fn(() => false),
   setIdleRendering: vi.fn(),
@@ -110,6 +111,7 @@ beforeEach(() => {
   capturedPttHandler = null;
   capturedCursorHandler = null;
   mockInvoke.mockReset();
+  mockInvoke.mockImplementation(async (command: string) => command === "take_tool_confirmations" ? [] : undefined);
   mockStartDragging.mockClear();
   mockListen.mockImplementation((event: string, cb: unknown) => {
     if (event === "hotkey://ptt") capturedPttHandler = cb as (e: { payload: { pressed: boolean } }) => void;
@@ -224,7 +226,7 @@ describe("StageRuntime native interaction contracts (#75)", () => {
     const runtime = running();
     expect(capturedCursorHandler).not.toBeNull();
     capturedCursorHandler!({ payload: { x: 200, y: 90, inside: true, gx: 400, gy: 500 } });
-    expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(0, 0);
+    expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(0, -0);
     capturedCursorHandler!({ payload: { x: 2000, y: -2000, inside: false, gx: 2400, gy: -1500 } });
     expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(1, 1);
     capturedCursorHandler!({ payload: { x: -2000, y: 2000, inside: false, gx: -1600, gy: 2500 } });

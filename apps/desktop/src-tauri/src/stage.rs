@@ -129,7 +129,10 @@ fn macos_float(window: &WebviewWindow) -> tauri::Result<()> {
 fn parked_origin(ax: f64, ay: f64, aw: f64, ah: f64, ww: f64, wh: f64) -> (f64, f64) {
     let max_x = (ax + aw - ww).max(ax);
     let max_y = (ay + ah - wh).max(ay);
-    ((ax + aw - ww - 24.0).clamp(ax, max_x), (ay + ah - wh).clamp(ay, max_y))
+    (
+        (ax + aw - ww - 24.0).clamp(ax, max_x),
+        (ay + ah - wh).clamp(ay, max_y),
+    )
 }
 
 /// Park the stage bottom-right of the primary display, above the Dock.
@@ -290,12 +293,21 @@ mod parking_tests {
 
     #[test]
     fn fits_stage_at_bottom_right_inside_work_area() {
-        assert_eq!(parked_origin(0.0, 30.0, 1440.0, 870.0, 360.0, 450.0), (1056.0, 450.0));
+        assert_eq!(
+            parked_origin(0.0, 30.0, 1440.0, 870.0, 360.0, 450.0),
+            (1056.0, 450.0)
+        );
     }
 
     #[test]
     fn clamps_stage_on_tiny_or_offset_displays() {
-        assert_eq!(parked_origin(100.0, 40.0, 250.0, 200.0, 360.0, 450.0), (100.0, 40.0));
-        assert_eq!(parked_origin(-1200.0, 20.0, 900.0, 700.0, 400.0, 500.0), (-724.0, 220.0));
+        assert_eq!(
+            parked_origin(100.0, 40.0, 250.0, 200.0, 360.0, 450.0),
+            (100.0, 40.0)
+        );
+        assert_eq!(
+            parked_origin(-1200.0, 20.0, 900.0, 700.0, 400.0, 500.0),
+            (-724.0, 220.0)
+        );
     }
 }
