@@ -54,12 +54,12 @@ macOS version: **pending** · Display layout/scaling: **pending** ·
 Hikari commit: **pending** · Permission status: **pending**.
 
 1. Install with `pnpm install`, fetch authorized Live2D assets using
-   `pnpm -F desktop fetch:assets --sdk <CubismSdkForWeb zip>`, then run
-   `pnpm dev`. Never commit the proprietary Cubism SDK or model assets.
+   `pnpm -F desktop fetch:assets --sdk <CubismSdkForWeb zip>`, then stop any existing core and run
+   `HIKARI_NO_CORE=1 pnpm dev`. Never commit the proprietary Cubism SDK or model assets.
 2. Test one **Live2D** character (for example Hiyori, if installed) and
    one **Iki** character (for example Reze, if installed). Record the exact pack
-   names, renderer and SDK version. Start without a core for mock turns, then
-   start `cd core && uv run hikari-core --engines mock` for protocol turns.
+   names, renderer and SDK version. Confirm port 8765 is free and the stage is disconnected for mock turns, then
+   in a separate terminal start `cd core && uv run hikari-core --engines mock` for protocol turns.
 3. **Drag** each character slowly and rapidly across screen corners and, if
    available, a second monitor. Observe jitter, visibility, drag release and
    focus. Quit fully, relaunch, and compare the saved coordinates; log any reset
