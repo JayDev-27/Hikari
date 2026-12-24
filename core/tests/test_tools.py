@@ -400,8 +400,13 @@ def test_timer_recognition_and_negation():
     assert calls("remind me in 2 minutes to open Safari")[0] == [
         ("timer.set", "read", {"seconds": 120, "label": "open Safari"})
     ]
-    for text in ("Don't cancel my timer", "don’t set a 5 minute timer", "5 मिनट का टाइमर मत लगाओ",
-                 "Did you set a timer for 5 minutes?", "remind me to open Safari tomorrow"):
+    for text in (
+        "Don't cancel my timer",
+        "don’t set a 5 minute timer",
+        "5 मिनट का टाइमर मत लगाओ",
+        "Did you set a timer for 5 minutes?",
+        "remind me to open Safari tomorrow",
+    ):
         assert not calls(text)[0]
 
 

@@ -644,9 +644,9 @@ class Hub:
                     recall=self._recall(char.id),
                     reply_language=self.cfg.language,
                     mood=(self.mood, char.id),
-                    actions=None if own else (
-                        lambda text, lang, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid, lang)
-                    ),
+                    actions=None
+                    if own
+                    else (lambda text, lang, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid, lang)),
                     voice=char.voice_id,
                     default_language=char.default_language,
                     # her own turns follow the language the user last spoke ("unknown" = the character's default)

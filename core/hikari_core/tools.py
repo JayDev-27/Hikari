@@ -182,8 +182,10 @@ def countdown_reply(text: str) -> str | None:
 def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> Detected:
     """The tool calls in one user message, and what to tell the LLM about them. `timers` = how many are running."""
     out = Detected([], [])
-    if not text.strip() or _NOT_A_REQUEST.search(text.replace("’", "'")) or re.search(
-        r"बंद मत|मत (?:कर|लगा)|(?:nahi|nahin|mat) (?:karo|lagao)", text, re.I
+    if (
+        not text.strip()
+        or _NOT_A_REQUEST.search(text.replace("’", "'"))
+        or re.search(r"बंद मत|मत (?:कर|लगा)|(?:nahi|nahin|mat) (?:karo|lagao)", text, re.I)
     ):
         return out
     # Timers first: "start a 25 minute timer" is a timer, not an app called "a 25 minute timer".
@@ -199,12 +201,13 @@ def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> De
         seconds = int(m[1]) * {"सेकंड": 1, "मिनट": 60, "घंटे": 3600, "घंटा": 3600}[m[2]]
     elif m := re.search(
         r"\b(?:(?:timer for|remind me in) )?(\d{1,3})\s*(?:hours?|hrs?) (?:and )?(\d{1,3})\s*min(?:ute)?s?\b",
-        text, re.I,
+        text,
+        re.I,
     ):
         # Never accept only the minute part of a compound duration.
         if re.search(r"\b(?:timer|alarm|remind me in)\b", text, re.I):
             seconds = int(m[1]) * 3600 + int(m[2]) * 60
-            if tail := re.match(r"\s+to ([^.!?]{1,60})", text[m.end():], re.I):
+            if tail := re.match(r"\s+to ([^.!?]{1,60})", text[m.end() :], re.I):
                 what = tail[1].strip()
     elif _HALF_HOUR.search(text):
         seconds = 1800
@@ -241,7 +244,7 @@ def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> De
     # A reminder label can contain a request for later ("remind me in 5 minutes to open Safari").
     # It is never an instruction to start that app now.
     if reminder := re.search(r"\bremind me\b|\b(?:set|add|schedule|create) (?:a )?reminder\b", text, re.I):
-        text = text[:reminder.start()]
+        text = text[: reminder.start()]
     apps = installed_apps() if apps is None else apps
     for rx in (_OPEN_EN, _OPEN_HI):
         for m in rx.finditer(text):
