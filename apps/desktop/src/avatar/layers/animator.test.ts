@@ -279,3 +279,16 @@ describe("mapping and tuning", () => {
     expect(Object.prototype).not.toHaveProperty("polluted");
   });
 });
+
+it("tracks downward gaze with the lids, easing back to neutral", () => {
+  const tuning = cloneTuning(DEFAULT_TUNING);
+  tuning.blink.gazeShiftChance = 0;
+  tuning.saccade.amplitude = 0;
+  const a = new LayerAnimator({ tuning, ownBlink: false, rng: mulberry32(1) });
+  a.lookAt(0, -1);
+  const frames = run(a, 0.5);
+  expect(frames[0].eyeClose).toBeLessThan(0.05);
+  expect(frames.at(-1)!.eyeClose).toBeGreaterThan(0.1);
+  a.releaseLook();
+  expect(run(a, 0.6).at(-1)!.eyeClose).toBeLessThan(0.01);
+});

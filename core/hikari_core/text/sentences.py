@@ -53,6 +53,12 @@ class SentenceSplitter:
                 continue
             return m.end()
         if self.eager:
+            # A short unquoted reaction ending in a strong stop is already speakable. Don't
+            # wait an extra decoding step for the first word of the following sentence.
+            if 2 <= len(self.buf) <= 32 and self.buf.endswith(("!", "।")) and not any(
+                q in self.buf for q in ('"', "“", "‘", "(", "[")
+            ):
+                return len(self.buf)
             for m in _SOFT.finditer(self.buf):
                 if m.end() >= len(self.buf):
                     continue

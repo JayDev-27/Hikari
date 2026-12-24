@@ -57,6 +57,7 @@ export function VoiceLab() {
         if (e.type === "voice_lab.event") {
           const ev = e.payload as VoiceLabEvent;
           dispatch({ type: "core", event: ev });
+          if (ev.op === OPS.voiceDeleted) toast({ kind: "ok", title: "Deleted the voice and its recordings." });
           if (ev.op === OPS.error) toast({ kind: "error", title: "Voice Lab", detail: String((ev.data as { message?: string })?.message ?? "Something went wrong.") });
         } else {
           const err = e.payload as ErrorInfo;
@@ -117,8 +118,7 @@ export function VoiceLab() {
   };
   const remove = (v: Voice) => {
     setDeleting(null);
-    sendOp(OPS.voiceDelete, v.id).then(
-      () => toast({ kind: "ok", title: `Deleted “${v.name}” and its recordings.` }),
+    sendOp(OPS.voiceDelete, v.id).catch(
       (e: unknown) => toast({ kind: "error", title: "Couldn't delete the voice.", detail: String(e) }),
     );
   };
@@ -151,6 +151,10 @@ export function VoiceLab() {
               {voice.language && ` · ${languageName(voice.language)}`} · {voiceStatusLabel(voice, takes)}
             </p>
           </div>
+          {ready && <button className="st-btn" aria-pressed={!!voice.selected}
+            onClick={() => void sendOp(OPS.voiceSelect, voice.id, { selected: !voice.selected })}>
+            {voice.selected ? "Use stock voice" : "Use for replies"}
+          </button>}
           <button className="st-btn st-btn-plain st-icon-btn vl-del" aria-label="Delete voice" title="Delete voice…" onClick={() => setDeleting(voice)}><IconTrash /></button>
         </header>
         <div className="st-tabs vl-tabs" role="tablist" style={{ "--i": TABS.findIndex((t) => t.id === tab) } as CSSProperties}>

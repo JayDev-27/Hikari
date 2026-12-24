@@ -62,7 +62,8 @@ def test_single_healthy_provider_streams_and_reports_active():
     seen = []
     r = LLMRouter([Fake("groq"), Fake("ollama")], on_status=seen.append)
     assert run(r) == "Hello there." and r.name == "groq"
-    assert seen == []  # nothing changed: the main provider answered as expected
+    assert len(seen) == 1 and seen[0]["status"] == "active"
+    assert seen[0]["provider"] == "groq" and seen[0]["latencyMs"] >= 0
 
 
 def test_failure_before_the_first_token_fails_over_and_benches():
@@ -164,6 +165,7 @@ def test_http_errors_carry_status_and_retry_after():
     r = httpx.Response(429, headers={"retry-after": "7"})
     e = _http_error("groq", r, b'{"error":"slow down"}')
     assert e.status == 429 and e.retry_after == 7 and "slow down" in str(e)
+    assert "test-secret" not in str(_http_error("custom", r, b"bad key test-secret", "test-secret"))
 
 
 def test_openai_adapter_reports_a_cut_off_stream():
@@ -275,3 +277,13 @@ def test_settings_providers_all_have_presets():
 
     for name in ("groq", "cerebras", "openrouter", "openai", "gemini", "anthropic", "deepseek", "mistral"):
         assert PROVIDERS[name]["api"] == "openai" and PROVIDERS[name]["base_url"].startswith("https://")
+
+
+async def test_normal_stream_does_not_hold_or_deduplicate_the_second_token():
+    router = LLMRouter([Fake("groq", pieces=["very ", "very ", "nice"])])
+    assert [delta async for delta in router.stream([])] == ["very ", "very ", "nice"]
+
+
+def test_empty_success_fails_over():
+    router = LLMRouter([Fake("groq", pieces=[]), Fake("ollama")])
+    assert run(router) == "Hello there."

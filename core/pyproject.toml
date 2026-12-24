@@ -11,6 +11,7 @@ dependencies = [
     "pydantic>=2.9",
     "httpx>=0.27",
     "numpy>=1.26",
+    "mcp>=1.20,<2",
 ]
 
 [project.optional-dependencies]
@@ -23,10 +24,12 @@ speech = [
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
     "mlx-lm>=0.28",
     "onnxruntime>=1.20",
+    "sqlite-vec>=0.1.9",
 ]
 
 [project.scripts]
 hikari-core = "hikari_core.__main__:main"
+hikari-mcp = "hikari_core.mcp_server:main"
 hikari-bridge = "hikari_core.bridges.__main__:main"
 
 [dependency-groups]

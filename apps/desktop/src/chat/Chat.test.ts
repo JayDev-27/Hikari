@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bubblePosition, foldChat } from "./Chat";
+import { connectionRequest, bubblePosition, foldChat } from "./Chat";
 import type { ChatEvent } from "../stage/runtime";
 
 const fold = (events: ChatEvent[]) => events.reduce(foldChat, []);
@@ -59,4 +59,11 @@ describe("bubblePosition", () => {
       "single",
     ]);
   });
+});
+
+it("routes only explicit agent commands and keeps multiline input intact", () => {
+  expect(connectionRequest("/CoDeX review\nthese notes")).toEqual({ name: "codex", text: "review\nthese notes" });
+  expect(connectionRequest("ask /claude for ideas")).toBeNull();
+  expect(connectionRequest("/mcpX")).toBeNull();
+  expect(connectionRequest("/mcp")).toEqual({ name: "mcp", text: "" });
 });

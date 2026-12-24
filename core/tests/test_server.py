@@ -496,7 +496,7 @@ def test_replies_go_to_app_and_requester_only():
         assert other.receive_json()["type"] == "memory.results"  # got no turn frames
 
 
-def test_bad_messages_and_unimplemented_ops(assert_valid):
+def test_bad_messages_and_panel_ops(assert_valid):
     client, _ = make_client()
     with client.websocket_connect("/ws") as ws:
         hello(ws)
@@ -511,7 +511,7 @@ def test_bad_messages_and_unimplemented_ops(assert_valid):
         e4 = ws.receive_json()
     assert e1["payload"]["code"] == e2["payload"]["code"] == "bad_message"
     assert e3["type"] == "memory.results" and e3["replyTo"] == "q1"
-    assert e4["payload"]["code"] == "voice_lab.not_implemented"
+    assert e4["payload"]["data"] == {"voices": []} and e4["replyTo"] == "v1"
     assert_valid([e1, e2, e3, e4])
 
 
@@ -646,7 +646,9 @@ def test_stt_language_drives_the_reply_hint():
 
     class HinglishSTT(MockSTT):
         def transcribe(self, samples, rate):
-            return Transcript(text="यार कल मेरी meeting है मुझे reminder चाहिए", language="hinglish")
+            # Not a reminder ask: those are answered locally without the LLM (local_answers), which would
+            # leave no LLM call carrying the hint this test checks.
+            return Transcript(text="यार कल मेरी meeting है, क्या plan है?", language="hinglish")
 
     client, llm = make_client(stt=HinglishSTT())
     rate = 16000
@@ -760,3 +762,24 @@ def test_real_persona_files_build_prompts():
     assert packs, "no persona.md files found"
     for f in packs:
         assert f.read_text().strip() in system_prompt(f.read_text(), f.parent.name)
+
+
+def test_live_preferences_do_not_change_endpoints():
+    client, llm = make_client()
+    with client.websocket_connect("/ws") as ws:
+        hello(ws)
+        ws.send_json(env("settings.update", {"profile": "lite", "language": "hi", "url": "https://example.org"}))
+        assert ws.receive_json()["payload"]["code"] == "bad_message"
+        ws.send_json(env("settings.update", {"profile": "lite", "language": "hi"}))
+        ws.send_json(env("text.in", {"text": "Hello there"}))
+        until_done(ws)
+        assert client.app.state.hub.profile == "lite"
+        assert "Reply in Hindi" in llm.calls[-1][-1]["content"]
+
+
+def test_random_websites_cannot_open_voice_lab():
+    from starlette.websockets import WebSocketDisconnect
+
+    client, _ = make_client()
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/ws", headers={"Origin": "https://example.org"}):
+        pass

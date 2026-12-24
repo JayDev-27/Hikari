@@ -122,3 +122,13 @@ def test_an_unknown_pack_voice_still_hits_the_warm_clips():
     tts.synthesize("Oh, nice!", "en", voice="Nandini")  # no such voice: same speaker, same clip
     tts.synthesize("Oh, nice!", "en", voice="Sneha")  # a real voice: a new clip
     assert [v for _, _, v in inner.calls] == [None, "Sneha"] and tts.hits == 1
+
+
+def test_remote_speech_cache_respects_language():
+    inner = CountingTTS()
+    inner.remote = True
+    tts = CachedTTS(inner)
+    for language in ["hi", "en", "hi"]:
+        tts.synthesize("OK", language)
+    assert inner.calls == [("OK", "hi", None), ("OK", "en", None)]
+    assert tts.hits == 1

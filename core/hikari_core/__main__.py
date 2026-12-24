@@ -11,7 +11,16 @@ import warnings
 def main(argv: list[str] | None = None) -> None:
     from .config import from_env_and_args
 
-    cfg = from_env_and_args(argv if argv is not None else sys.argv[1:])
+    args = argv if argv is not None else sys.argv[1:]
+    if args == ["--mcp"]:
+        from .mcp_server import main as serve
+
+        return serve()
+    if args == ["--connection"]:
+        from .connections import main as connect
+
+        return connect()
+    cfg = from_env_and_args(args)
     logging.basicConfig(level=cfg.log_level, format="%(asctime)s.%(msecs)03d %(name)s %(message)s", datefmt="%H:%M:%S")
     # Quiet third-party noise (torch/transformers warnings from Kokoro).
     warnings.filterwarnings("ignore")

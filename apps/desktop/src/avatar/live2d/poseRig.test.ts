@@ -95,3 +95,63 @@ it("keeps split hand artwork registered to its sleeve in either draw order", () 
     expect(core.getDrawableVertices(1)).toEqual(core.getDrawableVertices(0).slice(4));
   }
 });
+
+it("turns an off-centre face in depth without detaching eyelids or moving the collar", () => {
+  const head = Float32Array.of(-90, 0, 110, 0, -90, 200, 110, 200, 10, 100, 95, 100);
+  const eye = Float32Array.of(-40, 100, 10, 100, 60, 100);
+  const params = Float32Array.of(30, 15);
+  const vertices = [head, head.slice(0, 4), eye, eye.slice()];
+  const core: DrawableModel = {
+    getModel: () => ({
+      canvasinfo: { PixelsPerUnit: 1 },
+      parameters: { ids: ["ParamAngleX", "ParamAngleY"], values: params },
+      drawables: { ids: ["Head", "Body", "Gaze0", "Blink0"], vertexPositions: vertices, vertexUvs: [] },
+    }),
+    getDrawableVertices: i => vertices[i],
+    getDrawableOpacity: () => 1,
+    getDrawableTextureIndex: () => 0,
+    getDrawableVertexUvs: () => new Float32Array(),
+  };
+  const tick = installPoseRig(core, { hands: [] }, -1);
+  tick();
+  const right = core.getDrawableVertices(0).slice();
+  expect(right.slice(0, 4)).toEqual(head.slice(0, 4));
+  expect(right[8] - 10).toBeGreaterThan(right[10] - 95);
+  expect(right[9]).toBeGreaterThan(100);
+  expect(core.getDrawableVertices(2)).toEqual(core.getDrawableVertices(3));
+  expect(right[8]).toBe(core.getDrawableVertices(2)[2]);
+  params[0] = -30;
+  tick();
+  expect(core.getDrawableVertices(0)[8] - 10).toBeCloseTo(10 - right[8]);
+  params.fill(0);
+  tick();
+  expect(core.getDrawableVertices(0)).toEqual(head);
+});
+
+it("holds the upper arm at the shoulder while leaving the moving wrist free", () => {
+  const head = Float32Array.of(-50, 0, 50, 0, -50, 100, 50, 100);
+  const chest = Float32Array.of(-50, 0, 50, 0, -50, -200, 50, -200);
+  const arm = Float32Array.of(-50, 0, -30, 0, -50, -100, -30, -100, -50, -200, -30, -200);
+  const vertices = [head, chest, arm];
+  const core: DrawableModel = {
+    getModel: () => ({
+      canvasinfo: { PixelsPerUnit: 1 },
+      parameters: { ids: [], values: new Float32Array() },
+      drawables: { ids: ["Head", "Body", "leftArm1"], vertexPositions: vertices, vertexUvs: [] },
+    }),
+    getDrawableVertices: i => vertices[i],
+    getDrawableOpacity: () => 1,
+    getDrawableTextureIndex: () => 0,
+    getDrawableVertexUvs: () => new Float32Array(),
+  };
+  const tick = installPoseRig(core, { hands: [], arms: [{ drawable: "leftArm1", centers: [0.5, 0.5, 0.5] }] }, -1);
+  chest[1] = 6;
+  arm[0] -= 20;
+  arm[8] -= 120;
+  tick();
+  const out = core.getDrawableVertices(2);
+  expect(out[0]).toBe(-47);
+  expect(out[1]).toBe(6);
+  expect(out[8]).toBe(-170);
+  expect(arm[0]).toBe(-70);
+});

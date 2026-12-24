@@ -3,7 +3,7 @@ import type { AbPair, AbSample } from "./ab";
 
 /**
  * The Voice Lab contract on top of `voice_lab.event {op, voiceId, data}` (the schema leaves `data` open).
- * Proposed by A for B to implement; see DECISIONS.md "Voice Lab ops". UI → core ops are requests; core → UI ops
+ * Implemented by core/hikari_core/voicelab; see DECISIONS.md "Voice Lab ops". UI → core ops are requests; core → UI ops
  * carry state. Every core → UI message may arrive unprompted (e.g. training progress, or another window's change).
  *
  *   UI → core                                   core → UI
@@ -24,6 +24,7 @@ export const OPS = {
   voicesList: "voices.list",
   voiceCreate: "voice.create",
   voiceDelete: "voice.delete",
+  voiceSelect: "voice.select",
   voiceUpdated: "voice.updated",
   voiceDeleted: "voice.deleted",
   consentCheck: "consent.check",
@@ -51,6 +52,7 @@ export interface Voice {
   speakerName?: string;
   language?: Language;
   status: VoiceStatus;
+  selected?: boolean;
   consentOk: boolean;
   clips: number;
   /** Fewest clips the core will train on. */
@@ -131,7 +133,7 @@ export function parseVoice(raw: unknown): Voice | undefined {
   const status = STATUSES.includes(o.status as VoiceStatus) ? (o.status as VoiceStatus) : consentOk ? "recording" : "consent";
   const owner = o.owner === "self" || o.owner === "other" ? o.owner : undefined;
   return {
-    id, name: str(o.name) || "Untitled voice", owner, speakerName: str(o.speakerName), language: lang(o.language), status, consentOk,
+    id, selected: o.selected === true, name: str(o.name) || "Untitled voice", owner, speakerName: str(o.speakerName), language: lang(o.language), status, consentOk,
     clips: num(o.clips) ?? 0, minClips: num(o.minClips) ?? 20, targetClips: num(o.targetClips) ?? 60, minutes: num(o.minutes), progress: num(o.progress),
   };
 }
@@ -281,10 +283,22 @@ export function labReducer(s: LabState, a: LabAction): LabState {
       return { ...s, voices: parseVoices(data), listed: true };
     case OPS.voiceUpdated: {
       const v = parseVoice(obj(data).voice ?? data);
-      return v ? { ...s, voices: upsertVoice(s.voices, v) } : s;
+      if (!v) return s;
+      const next = { ...s, voices: upsertVoice(s.voices, v) };
+      if (v.status === "recording") {
+        next.evals = Object.fromEntries(Object.entries(s.evals).filter(([id]) => id !== v.id));
+        next.ab = { ...s.ab, [v.id]: undefined };
+      }
+      return next;
     }
-    case OPS.voiceDeleted:
-      return { ...s, voices: s.voices.filter((v) => v.id !== id) };
+    case OPS.voiceDeleted: {
+      const next = { ...s, voices: s.voices.filter((v) => v.id !== id) };
+      for (const key of ["scripts", "takes", "training", "evals", "ab", "consent", "errors"] as const) {
+        const copy = Object.fromEntries(Object.entries(s[key]).filter(([k]) => k !== id));
+        Object.assign(next, { [key]: copy });
+      }
+      return next;
+    }
     case OPS.consentCheck: {
       const c = parseConsent(data);
       const voices = s.voices.map((v) => (v.id === id ? { ...v, consentOk: c.ok, owner: c.owner ?? v.owner, speakerName: c.speakerName ?? v.speakerName, status: c.ok && v.status === "consent" ? "recording" as const : v.status } : v));
@@ -317,7 +331,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
       return { ...s, voices, training: { ...s.training, [id]: p } };
     }
     case OPS.evalReport:
-      return { ...s, evals: { ...s.evals, [id]: parseEval(data) } };
+      return { ...s, ab: { ...s.ab, [id]: undefined }, evals: { ...s.evals, [id]: parseEval(data) } };
     case OPS.abPair:
       return { ...s, ab: { ...s.ab, [id]: parseAbPair(data) } };
     case OPS.error: {

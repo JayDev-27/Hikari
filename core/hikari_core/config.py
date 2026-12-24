@@ -13,11 +13,16 @@ DEFAULT_PORT = 8765
 # Keys come from HIKARI_KEY_<PROVIDER> (DECISIONS 2026-11-26: the sidecar supervisor will pass Keychain keys this way).
 PROVIDERS: dict[str, dict[str, str]] = {
     "ollama": {"base_url": "http://127.0.0.1:11434", "model": "qwen3.5:4b", "api": "ollama"},
+    "nvidia": {
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "model": "meta/llama-3.3-70b-instruct",
+        "api": "openai",
+    },
     "groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "api": "openai"},
     "cerebras": {"base_url": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b", "api": "openai"},
     "openrouter": {
         "base_url": "https://openrouter.ai/api/v1",
-        "model": "meta-llama/llama-3.3-70b-instruct:free",
+        "model": "openrouter/free",
         "api": "openai",
     },
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "api": "openai"},
@@ -29,13 +34,18 @@ PROVIDERS: dict[str, dict[str, str]] = {
     },
     "anthropic": {"base_url": "https://api.anthropic.com/v1", "model": "claude-haiku-5-5", "api": "openai"},
     "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash", "api": "openai"},
-    "mistral": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-small-4-0-26-03", "api": "openai"},
+    "mistral": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-small-latest", "api": "openai"},
 }
 
 
 @dataclass
 class Config:
     port: int = DEFAULT_PORT
+    profile: str = "auto"
+    language: str = "auto"
+    stt_provider: str = "local"
+    tts_provider: str = "local"
+    speech_model: str = ""
     engines: str = "auto"  # auto | mock | say  (see README)
     # STT: hima (Hima-ASR, default, falls back to whisper if unavailable) | whisper
     stt: str = "hima"
@@ -54,6 +64,7 @@ class Config:
     llm_first_token_s: float = 8.0  # a provider with no first token by then is skipped for this reply
     history_turns: int = 12
     # Long-term memory (memory/): ":memory:" keeps nothing on disk (tests); the CLI default is a file
+    embed_model: str | None = None
     memory: bool = True
     memory_db: str = ":memory:"
     memory_recall: int = 6  # memories added to each user message
@@ -63,6 +74,7 @@ class Config:
     # She speaks first now and then (proactive.py). Off by default here (tests); the CLI turns it on.
     proactive: bool = False
     # TTS
+    voice_db: str = ":memory:"
     tts_voice_en: str = "af_heart"
     tts_voice_hi: str = "hf_alpha"
     tts_speed: float = 1.0
@@ -175,7 +187,7 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
     )
     p.add_argument(
         "--memory-db",
-        default=env.get("HIKARI_MEMORY_DB", str(DEFAULT_MEMORY_DB)),
+        default=env.get("HIKARI_MEMORY_DB"),
         help=f"long-term memory file (default {DEFAULT_MEMORY_DB}; ':memory:' keeps nothing)",
     )
     p.add_argument(
@@ -200,8 +212,16 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         help="replay a recorded JSONL turn on each request without loading models",
     )
     a = p.parse_args(argv)
+    # A scripted turn should never read or change the speaker's personal data by default.
+    transient = a.engines == "mock" or a.replay_turn is not None
+    voice_path = ":memory:" if transient else str(DEFAULT_MEMORY_DB.with_name("voices.sqlite3"))
     return Config(
         port=a.port,
+        profile=env.get("HIKARI_PROFILE", "auto"),
+        language=env.get("HIKARI_LANGUAGE", "auto"),
+        stt_provider=env.get("HIKARI_STT_PROVIDER", "local"),
+        tts_provider=env.get("HIKARI_TTS_PROVIDER", "local"),
+        speech_model=env.get("HIKARI_TTS_MODEL", ""),
         engines=a.engines,
         stt=a.stt or stt_engine_for(a.stt_model),
         stt_model=a.stt_model,
@@ -216,7 +236,9 @@ def from_env_and_args(argv: list[str] | None = None) -> Config:
         tts_cache=a.tts_cache,
         output_latency_ms=a.output_latency_ms,
         memory=a.memory,
-        memory_db=a.memory_db,
+        embed_model=env.get("HIKARI_EMBED_MODEL", "embeddinggemma") if not transient else None,
+        memory_db=a.memory_db or (":memory:" if transient else str(DEFAULT_MEMORY_DB)),
+        voice_db=env.get("HIKARI_VOICE_DB", voice_path),
         proactive=a.proactive,
         log_level=a.log_level.upper(),
         replay_turn=a.replay_turn,

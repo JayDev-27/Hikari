@@ -31,9 +31,9 @@ export function Performance({ settings, onChange, memory }: {
           </p>
         </div>
         <dl className="se-stats">
-          <Stat label="Local chat model" value={effective.llm} />
-          <Stat label="Speech" value={effective.speech} />
-          <Stat label="Model memory" value={`about ${formatBytes(effective.budgetBytes)}`} title="When every model runs on this Mac" />
+          <Stat label="Ollama keep-alive" value={effective.keepAlive} />
+          <Stat label="Local speech" value={effective.speech} />
+          <Stat label="Estimated model budget" value={`about ${formatBytes(effective.budgetBytes)}`} title="When every model runs on this Mac" />
         </dl>
         {warning && <p className="se-warning"><IconWarn /> {warning}</p>}
       </Card>

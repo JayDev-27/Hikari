@@ -170,7 +170,9 @@ class LLMRouter:
                 limit *= 4
             started = self.clock()
             got_any = False
-            pending = ""  # a continuation's start, held until it's clear how much of it repeats `said`
+            # Only a new provider can repeat a previous provider's tail. Holding token two on a
+            # healthy stream delayed the first spoken phrase and even dropped intentional repeats.
+            pending = "" if said else None
             it = s.llm.stream(request).__aiter__()
             try:
                 while True:
@@ -190,9 +192,9 @@ class LLMRouter:
                         s.latency_ms = (self.clock() - started) * 1000
                         if was_benched or previous is not s:
                             s.benched_until, s.reason = 0.0, ""
-                            # The provider that just failed was already reported as benched.
-                            self._report(s, *([previous] if previous is not s and not previous.benched_until else []))
-                    if said and pending is not None:
+                        # Settings can open after hello. Publish fresh first-token latency on each reply.
+                        self._report(s, *([previous] if previous is not s and not previous.benched_until else []))
+                    if pending is not None:
                         pending += delta
                         if len(pending) < 24 and not re.search(r"[.!?।\n]", pending):
                             continue
@@ -201,6 +203,8 @@ class LLMRouter:
                             continue
                     said += delta
                     yield delta
+                if not got_any:
+                    raise LLMError(f"{s.llm.name} returned no text")
                 if said and pending:  # a short continuation that never reached 24 characters
                     rest = _join(said, pending[overlap(said, pending) :])
                     said += rest
@@ -228,6 +232,10 @@ class LLMRouter:
         primed or loaded until it's needed: on an 8 GB Mac a local model held in reserve costs ~3 GB."""
         if (prime := getattr(self.current.llm, "prime", None)) is not None:
             await prime(system, history)
+
+    async def aclose(self) -> None:
+        for state in self.chain:
+            await _close(state.llm)
 
     async def warmup(self) -> None:
         if (warm := getattr(self.chain[0].llm, "warmup", None)) is not None:

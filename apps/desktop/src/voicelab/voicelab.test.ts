@@ -309,3 +309,11 @@ describe("Voice Lab window state", () => {
     expect(flips).toBeLessThan(240);
   });
 });
+
+it("clears local state when a trained voice is deleted", () => {
+  const state = { ...initialLab, evals: { v: { metrics: [], samples: [] } }, consent: { v: { ok: true } } };
+  const result = labReducer(state, { type: "core", event: { op: "voice.deleted", voiceId: "v" } });
+  expect(result.evals).toEqual({});
+  expect(result.consent).toEqual({});
+  expect(state.consent.v.ok).toBe(true);
+});

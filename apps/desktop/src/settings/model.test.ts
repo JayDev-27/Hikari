@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderStatus } from "@hikari/protocol";
 import {
-  CAPABILITIES, DEFAULT_SETTINGS, PROVIDERS, formatBytes, formatLatency, keysNeeded, maskedKey, memoryShares, modelsFor,
+  endpoint, keyAccount, validModel, CAPABILITIES, DEFAULT_SETTINGS, PROVIDERS, formatBytes, formatLatency, keysNeeded, maskedKey, memoryShares, modelsFor,
   normalizeSettings, profileFitWarning, recommendProfile, recordStatus, resolveProfile, statusBadge, summarize,
   validateApiKey, withModel, withProvider, type StatusTable,
 } from "./model";
@@ -193,4 +193,27 @@ describe("hardware profiles and memory", () => {
     expect(memoryShares({ ...m, usedBytes: 1 * GB }).hikari).toBe(1 / 16); // never more than in use
     expect(memoryShares({ ...m, totalBytes: 0 })).toEqual({ used: 0, hikari: 0, hikariBytes: 2 * GB });
   });
+});
+
+it("keeps explicit conversation models and binds each custom key to its own endpoint", () => {
+  const custom = withModel(withProvider(DEFAULT_SETTINGS, "llm", "custom"), "llm", "org/model:free");
+  const next = normalizeSettings({ ...custom, customUrl: "https://api.example.org/v1/" });
+  expect(next.customUrl).toBe("https://api.example.org/v1");
+  expect(next.providers.llm.model).toBe("org/model:free");
+  expect(keyAccount(next, "custom")).not.toBe(keyAccount(custom, "custom"));
+  expect(withProvider(withProvider(next, "llm", "local"), "llm", "custom")).toEqual(next);
+  expect(normalizeSettings(withModel(withProvider(next, "llm", "nvidia"), "llm", "org/nim")).providers.llm.model).toBe("org/nim");
+  for (const bad of ["https://x:pass@example.org", "http://localhost.example.org", "https://example.org/?token=x", "file:///tmp/a", "https://x/#key"])
+    expect(endpoint(bad)).toBeNull();
+  expect(validModel("x\ny")).toBe(false);
+  expect(recordStatus({}, { provider: "ollama", capability: "llm", status: "active" })["llm:local"]).toBeDefined();
+});
+
+it("never inherits permission to send speech from an older or different provider", () => {
+  const old = normalizeSettings({ providers: { stt: { provider: "groq", model: "whisper-large-v3-turbo" } } });
+  expect(old.speechAccess.stt).toBe("");
+  const enabled = normalizeSettings({ ...old, speechAccess: { stt: "groq" } });
+  expect(enabled.speechAccess.stt).toBe("groq");
+  expect(withProvider(enabled, "stt", "openai").speechAccess.stt).toBe("");
+  expect(normalizeSettings({ ...old, speechAccess: { stt: "openai" } }).speechAccess.stt).toBe("");
 });

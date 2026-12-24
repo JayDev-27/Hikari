@@ -46,6 +46,7 @@ New conversation:
 
 Answer with only a JSON array, no other text. Each element is one of:
 {{"op": "add", "kind": "fact", "text": "<one short sentence about the user, in English>", "importance": <0 to 1>}}
+{{"op": "add", "kind": "episode", "text": "<dated significant event the user described>", "importance": <0 to 1>}}
 {{"op": "add", "kind": "self", "text": "<one short sentence about {name}>", "importance": <0 to 1>}}
 {{"op": "update", "id": "<id of a memory that changed>", "text": "<the new sentence>", "importance": <0 to 1>}}
 Answer [] if nothing is worth remembering."""
@@ -107,7 +108,7 @@ def parse_ops(reply: str, known_ids: set[str]) -> list[Op]:
         if not body:
             continue
         if op == "add":
-            kind = d.get("kind") if d.get("kind") in ("fact", "self") else "fact"
+            kind = d.get("kind") if d.get("kind") in ("fact", "self", "episode") else "fact"
             ops.append(Op("add", body, kind, importance=importance))
         elif op == "update" and str(d.get("id")) in known_ids:
             ops.append(Op("update", body, id=str(d["id"]), importance=importance))
@@ -126,7 +127,10 @@ def apply_ops(
             log.info("memory: skipped a fact that gives the user her name: %s", op.text)
             continue
         if op.op == "update" and op.id:
-            new = store.supersede(op.id, namespace, op.text, importance=op.importance, source_turn_id=source_turn_id)
+            old = store.get(op.id)
+            if not old or old.namespace != namespace or old.valid_to is not None:
+                continue
+            new = store.supersede(op.id, namespace, op.text, old.kind, op.importance, source_turn_id)
             done.append(f"updated {op.id} → {new.id}: {op.text}")
             continue
         near = store.search(op.text, namespace=namespace, k=3, touch=False)

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import type { ChatEvent } from "../stage/runtime";
 import { Subscriptions } from "../util/subscriptions";
@@ -34,6 +35,12 @@ export function bubblePosition(lines: Line[], i: number): "single" | "first" | "
   return prev && next ? "middle" : prev ? "last" : next ? "first" : "single";
 }
 
+export function connectionRequest(text: string) {
+  const match = /^\/(claude|codex|hermes|opencode|mcp|peekaboo|macos)(?:\s+([\s\S]+))?$/i.exec(text.trim());
+  if (!match) return null;
+  return { name: match[1].toLowerCase(), text: match[2] ?? "" };
+}
+
 const SUGGESTIONS = ["How was your day?", "आज क्या प्लान है?", "Ek mazedaar fact batao!"];
 const inTauri = () => "__TAURI_INTERNALS__" in window;
 const unifiedTitlebar = () => inTauri() && /Mac/.test(navigator.platform);
@@ -60,6 +67,7 @@ function useActiveCharacter() {
 export function Chat() {
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
+  const [pending, setPending] = useState("");
   const [atBottom, setAtBottom] = useState(true);
   const log = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -97,7 +105,19 @@ export function Chat() {
   const send = (value = text) => {
     const t = value.trim();
     if (!t) return;
-    if (inTauri()) void emitTo("stage", "chat://send", { text: t });
+    const request = connectionRequest(t);
+    if (request) {
+      if (pending) return;
+      if (!request.text || !inTauri()) {
+        setLines(ls => [...ls, { kind: "system", text: !inTauri() ? "Connections require the desktop app." :
+          ["mcp","peekaboo","macos"].includes(request.name) ? `Try /${request.name} list` : "Add a question after the command." }]);
+        return;
+      }
+      setPending(request.name);
+      setLines(ls => [...ls, { kind: "user", text: t, via: "text" }]);
+      const show = (reply: string) => setLines(ls => [...ls, { kind: "her", done: true, text: request.name + " · " + reply }]);
+      void invoke<string>("ask_connection", request).then(show).catch(e => show(String(e))).finally(() => setPending(""));
+    } else if (inTauri()) void emitTo("stage", "chat://send", { text: t });
     else setLines((ls) => [...ls, { kind: "user", text: t, via: "text" }]); // browser preview: echo locally
     setText("");
     setAtBottom(true);
@@ -113,7 +133,7 @@ export function Chat() {
         <span className={`ch-avatar${who.avatar ? " has-img" : ""}`} aria-hidden="true">{who.avatar ? <img src={who.avatar} alt="" draggable={false} /> : initials(who.name)}</span>
         <div className="ch-who" data-tauri-drag-region>
           <p className="ch-name">{who.name}</p>
-          <p className="ch-status">{typing ? "typing…" : waiting ? "thinking…" : "Hold ⌥ Space to talk"}</p>
+          <p className="ch-status">{pending ? `Waiting for ${pending}…` : typing ? "typing…" : waiting ? "thinking…" : "Hold ⌥ Space to talk"}</p>
         </div>
       </header>
 
@@ -168,6 +188,15 @@ export function Chat() {
 
       <form className="ch-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <div className="ch-field">
+          <select className="ch-agent" value="" title="Ask an agent or MCP server" aria-label="Insert connection command"
+            onChange={e => {
+              const command = e.target.value;
+              setText(current => command + " " + current.replace(/^\/(claude|codex|hermes|opencode|mcp|peekaboo|macos)\s*/i, ""));
+              field.current?.focus();
+            }}>
+            <option value="" disabled>/</option>
+            {["claude", "codex", "hermes", "opencode", "mcp", "peekaboo", "macos"].map(name => <option key={name} value={"/" + name}>/{name}</option>)}
+          </select>
           <textarea
             ref={field}
             autoFocus
@@ -183,7 +212,7 @@ export function Chat() {
             placeholder={`Message ${who.name}`}
             aria-label="Message"
           />
-          <button type="submit" className="ch-send" disabled={!text.trim()} aria-label="Send">
+          <button type="submit" className="ch-send" disabled={!text.trim() || !!(pending && connectionRequest(text))} aria-label="Send">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
           </button>
         </div>

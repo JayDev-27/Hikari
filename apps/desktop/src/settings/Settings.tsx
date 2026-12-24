@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProviderStatus } from "@hikari/protocol";
 import { inTauri, onCore, useCoreStatus } from "../ui/coreBridge";
-import { IconCloud, IconGauge, IconGear, IconInfo, IconWarn } from "./controls";
+import { Connections } from "./Connections";
+import { IconKey, IconCloud, IconGauge, IconGear, IconInfo, IconWarn } from "./controls";
 import { DEFAULT_SETTINGS, normalizeSettings, recordStatus, type HikariSettings, type MemoryStats, type StatusTable } from "./model";
 import { loadSettings, memoryStats, preview, saveSettings } from "./native";
 import { General } from "./General";
@@ -16,10 +17,11 @@ import "./settings.css";
  * Changes save as they're made (settings.json via Rust; keys in the Keychain), there's no Save button.
  */
 
-export type PageId = "general" | "providers" | "performance" | "about";
+export type PageId = "general" | "providers" | "performance" | "connections" | "about";
 const PAGES: { id: PageId; title: string; icon: ReactNode; tint: string }[] = [
   { id: "general", title: "General", icon: <IconGear />, tint: "#8e8e93" },
   { id: "providers", title: "Providers", icon: <IconCloud />, tint: "#0a84ff" },
+  { id: "connections", title: "Connections", icon: <IconKey />, tint: "#8063cc" },
   { id: "performance", title: "Performance", icon: <IconGauge />, tint: "#30b158" },
   { id: "about", title: "About", icon: <IconInfo />, tint: "#6b7be6" },
 ];
@@ -112,7 +114,7 @@ export function Settings() {
     return () => window.removeEventListener("beforeunload", flush);
   }, [flush]);
 
-  // ⌘1–⌘4 switch sections.
+  // ⌘1–⌘5 switch sections.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const i = Number(e.key) - 1;
@@ -156,6 +158,8 @@ export function Settings() {
             <General settings={settings} onChange={update} toast={toast} />
           ) : page === "providers" ? (
             <Providers settings={settings} onChange={update} statuses={statuses} connected={connected} toast={toast} />
+          ) : page === "connections" ? (
+            <Connections settings={settings} onChange={update} />
           ) : page === "performance" ? (
             <Performance settings={settings} onChange={update} memory={memory} />
           ) : (

@@ -25,6 +25,7 @@ from .text.language import guess_language, has_devanagari
 from .text.normalize import normalize_for_tts, strip_emoji
 from .text.sentences import SentenceSplitter
 from .text.tags import Cue, TagParser
+from .tools import Detected
 
 log = logging.getLogger("hikari.turn")
 
@@ -116,10 +117,12 @@ class Turn:
         llm_ready: asyncio.Future | None = None,
         recall: Callable[[str], list[str]] | None = None,
         mood: tuple[MoodEngine, str] | None = None,
-        actions: Callable[[str], Awaitable[list[str]]] | None = None,
+        actions: Callable[[str, str], Awaitable[Detected]] | None = None,
         voice: str | None = None,
         default_language: str | None = None,
         conversation_language: str | None = None,
+        reply_language: str = "auto",
+        announcement: str | None = None,
     ) -> None:
         self.engines = engines
         self.emit = emit  # emit(type, payload) for this turn
@@ -129,6 +132,8 @@ class Turn:
         self.llm_ready = llm_ready  # the prompt-priming task to wait for before the LLM request (STT runs meanwhile)
         # recall(user_text) → long-term memories that may matter for this message (memory/store.py search)
         self.recall = recall
+        self.reply_language = reply_language
+        self.announcement = announcement
         # (engine, character id): her mood colours the reply and is moved by what's said (mood.py)
         self.mood = mood
         # actions(user_text) → notes about the tool calls it asked for (tools.py; the hub sends tool.request)
@@ -182,13 +187,17 @@ class Turn:
 
     async def respond(self, user_text: str, language: str | None = None) -> TurnResult:
         self.result.user = user_text
-        user_lang = language or guess_language(user_text)
+        user_lang = self.reply_language if self.reply_language != "auto" else language or guess_language(user_text)
         # Small local models drift into English; a per-request reminder (not stored in history) keeps
         # the reply in the user's language.
         # A turn she starts herself (a timer, a check-in) carries an English instruction, not the user's words: its
         # language is the conversation's (server: the language the user last spoke), never guessed from the instruction.
-        hint_lang = self.conversation_language or user_lang
-        hint = language_hint(hint_lang, user_text, self.default_language)
+        # A settings-forced English reply (reply_language="en") overrides both.
+        if self.reply_language == "en":
+            hint = "Reply in English."
+        else:
+            hint_lang = self.conversation_language or user_lang
+            hint = language_hint(hint_lang, user_text, self.default_language)
         notes = [f"({hint})"] if hint else []
         # Remembered things go with this message only, like the hint: never into the cached system prompt or the
         # history, so the prompt prefix the LLM has cached stays the same (prompt.cache_window).
@@ -197,12 +206,15 @@ class Turn:
             engine.heard(char_id, user_text)
             if note := engine.note(char_id):
                 notes.append(note)
-        if self.actions is not None:
+        direct = self.announcement
+        if self.actions is not None and not direct:
             try:
-                notes.extend(await self.actions(user_text))
+                outcome = await self.actions(user_text, user_lang)
+                direct = outcome.reply
+                notes.extend(outcome.notes)
             except Exception:  # noqa: BLE001 — a tool problem must never cost the reply
                 log.exception("[%s] tool detection failed", self.turn_id)
-        remembered = await asyncio.to_thread(self.recall, user_text) if self.recall else []
+        remembered = await asyncio.to_thread(self.recall, user_text) if self.recall and not direct else []
         if remembered:
             notes.insert(0, memory_note(remembered))
         content = "\n\n".join([user_text, *notes])
@@ -249,10 +261,20 @@ class Turn:
                         if not item:
                             continue
                         spaced[0] = item.endswith(" ")
-                        await self.emit("llm.token", {"delta": item, "provider": self.engines.llm.name})
+                        provider = "local" if direct else self.engines.llm.name
+                        await self.emit("llm.token", {"delta": item, "provider": provider})
                     for s in splitter.feed(piece):
                         await sentences.put(s)
 
+            if direct:
+                # No model inference. Keep captions, cue placement, interruption and playback identical.
+                try:
+                    await handle([direct], final=True)
+                    for s in splitter.flush():
+                        await sentences.put(s)
+                finally:
+                    await sentences.put(None)
+                return
             if self.llm_ready is not None and not self.llm_ready.done():
                 # The character's system prompt is still being primed into the LLM's cache: let that finish rather
                 # than send a second, competing request that would pay for the whole prompt anyway. asyncio.wait

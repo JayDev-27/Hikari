@@ -6,7 +6,7 @@
 
 **A local-first anime companion for your Mac's desktop.**
 
-She stands beside your windows, talks with you in English, हिंदी and Hinglish with lip sync that follows every sound, and keeps what she learns on your Mac.
+She stands beside your windows, talks with you in English, हिंदी and Hinglish, and stores memories on your Mac. Cloud providers receive the conversation context needed for replies, including recalled memories.
 
 [![Code checks](https://github.com/JayDev-27/Hikari/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Hikari/actions/workflows/checks.yml)
 [![Rust checks](https://github.com/JayDev-27/Hikari/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/JayDev-27/Hikari/actions/workflows/rust.yml)
@@ -26,7 +26,7 @@ She stands beside your windows, talks with you in English, हिंदी and H
 </div>
 
 > [!NOTE]
-> Hikari is in early development. The desktop app runs from source and includes a scripted lip-sync demo. Long-term memory (word and trigram search, with no embeddings yet) and the WhatsApp and Telegram phone bridge (not yet tested on real accounts) are in the Python core, and Settings lets you choose her profile picture. The production voice and language pipeline, memory embeddings and consolidation, voice training, and Mac automation are still in development.
+> Hikari is in early development. The desktop app runs from source and includes a scripted lip-sync demo. Local voice, memory (word and trigram search, with no embeddings yet), voice adaptation and approved Mac tools run through the core, as does the WhatsApp and Telegram phone bridge (not yet tested on real accounts), and Settings lets you choose her profile picture. Production hardening of the voice and language pipeline, memory embeddings and consolidation, and real-device verification of voice training and Mac automation are still in development.
 
 ## Quick start
 
@@ -39,7 +39,9 @@ pnpm install
 VITE_CHARACTER=reze pnpm dev
 ```
 
-This starts the native app with Reze, one of the bundled Iki characters. Double-click the avatar or press and release <kbd>⌥ Space</kbd> with no core connected to play the built-in demo. Use the Hikari menu-bar icon to open Chat, Character Studio, or Settings.
+This starts the native app with Reze, one of the characters with both Cubism and Iki rigs. Double-click the avatar or press and release <kbd>⌥ Space</kbd> with no core connected to play the built-in demo. Use the Hikari menu-bar icon to open Chat, Character Studio, or Settings.
+
+**Connect models and agents.** In Settings → Providers, choose a conversation provider or a custom OpenAI-compatible endpoint. Settings → Connections configures OpenCode free models and MCP. In Chat, use the `/` menu to ask Claude Code, Codex, Hermes Agent or OpenCode. See the [connections guide](docs/CONNECTIONS.md) for setup, data sharing and limits.
 
 <details>
 <summary><b>Try Live2D models</b></summary>
@@ -75,7 +77,7 @@ Push to talk with <kbd>⌥ Space</kbd>, mute with <kbd>⌘ ⇧ M</kbd>, or stop 
 | --- | --- |
 | 🪟 **Lives on your desktop** | A transparent stage above every app and Space. Clicks pass through everywhere except her, and she rests while your Mac sleeps. |
 | 🗣️ **Speaks your language** | English, हिंदी and Hinglish, switching mid-sentence. The lip-sync engine maps Hindi and English phonemes to mouth shapes. |
-| 🎭 **A real cast** | Five hand-rigged Iki characters with personas and signature moves, plus Live2D samples and any `.vrm` you import. |
+| 🎭 **A real cast** | Five characters with both Cubism and Iki rigs, four Live2D samples and any `.vrm` you import. |
 | 🔒 **Local first** | Provider keys live in the macOS Keychain; voice, memory and the brain are designed to run on your Mac. |
 | ✋ **Asks before it acts** | Every action on your Mac waits for an approval dialog and lands in an Activity log. |
 | 🧩 **Open and hackable** | Tauri, React, Rust and a versioned protocol. Build your own character from a picture with the [Iki guide](docs/IKI.md). |
@@ -86,9 +88,9 @@ Push to talk with <kbd>⌥ Space</kbd>, mute with <kbd>⌘ ⇧ M</kbd>, or stop 
 - **Desktop stage.** The transparent avatar follows you across Spaces, with clicks passing through the areas around it. Rendering pauses while the screen is locked or the display sleeps.
 - **Character Studio.** Browse the cast, play signature moves and everyday gestures, and import your own Iki, Live2D, or VRM model. Character details include model and licence information.
 - **Chat and voice input.** Type or use push-to-talk and follow both kinds of turns in the transcript.
-- **Setup and Settings.** Choose a character and her profile picture (with an option to set it as the WhatsApp DP from a source checkout), check permissions, and review microphone, performance, and provider settings.
+- **Setup and Settings.** Choose a character and her profile picture (with an option to set it as the WhatsApp DP from a source checkout), check permissions, and review microphone, performance, provider, and Connections settings.
 - **Chat from your phone.** Message her on WhatsApp (Cloud API) or Telegram with text, voice notes, and chat commands (`/help`, `/status`, `/persona`, `/voice`, `/memories`, `/forget`) using the core's shared conversation — not yet tested on real accounts. [Setup guide](core/README.md#messaging-bridge-whatsapp-telegram)
-- **Tools for core integration.** A Memories browser (backed by the core's SQLite word and trigram search, with no embeddings yet), consent and evaluation screens in Voice Lab, and approval dialogs with an Activity log. Voice training and Mac automation still depend on the core. [Development plan](docs/PLAN.md)
+- **Memory and voice.** Review and edit per-character memories in a Memories browser (backed by the core's SQLite word and trigram search, with no embeddings yet), train a local [Kokoro style adapter](voices/README.md) and compare it with the stock voice in Voice Lab, and connect to [model providers, agents and MCP tools](docs/CONNECTIONS.md). Approval dialogs with an Activity log gate the tools. [Development plan](docs/PLAN.md)
 
 </details>
 
@@ -142,17 +144,17 @@ Screens come from the desktop interface in the development browser preview; pane
 
 ## The cast
 
-Five hand-rigged Iki characters come with the app. Each has a persona, breathing and blinking, and its own signature moves.
+With Cubism Core and the sample assets installed, all nine characters use full-body Live2D by default. Five also have Iki rigs. Choose **Character Studio → Full-body model** to change one character’s rig. Each rig has its own move list and shares the character’s persona and memory. The examples below include Iki signature moves.
 
 <img src="assets/readme/signature-poses.webp" alt="Makima folds her hands, Reze offers a flower, Rize reads an open book, Cheng Xiaoshi presses his palms together, and Lu Guang studies a photo" width="100%">
 
 | Character | Renderer | Featured moves |
 | --- | --- | --- |
-| Makima | Iki | Finger-gun bang |
-| Reze | Iki | Offers a flower |
-| Rize Kamishiro | Iki | Opens her book and switches to ghoul eyes |
-| Cheng Xiaoshi | Iki | Palm-to-palm clap, photo dive, and sheepish neck rub |
-| Lu Guang | Iki | Studies a photo with glowing blue eyes, folds his arms and nods, and pauses to think |
+| Makima | Cubism or Iki | Finger-gun bang |
+| Reze | Cubism or Iki | Offers a flower |
+| Rize Kamishiro | Cubism or Iki | Opens her book and switches to ghoul eyes |
+| Cheng Xiaoshi | Cubism or Iki | Palm-to-palm clap, photo dive, and sheepish neck rub |
+| Lu Guang | Cubism or Iki | Studies a photo with glowing blue eyes, folds his arms and nods, and pauses to think |
 | Hiyori, Haru, Mao, Rice | Live2D | Motions supplied by the sample models |
 | Imported `.vrm` models | VRM 0.x and 1.0 | Idle animation, lip sync, expressions, and everyday gestures |
 
@@ -208,7 +210,7 @@ The TypeScript types and Pydantic model definitions come from a versioned JSON S
 - [x] Core long-term memory service: SQLite word and trigram search (no embeddings yet), per-message recall, idle extraction, and Memories window ops
 - [x] Core phone bridge for WhatsApp and Telegram: text, voice notes, and chat commands (not yet tested on real accounts)
 - [ ] Add memory embeddings and consolidation, and test the phone bridge against real WhatsApp and Telegram accounts
-- [ ] Integrate the production voice, language, and automation services with the desktop
+- [ ] Verify the production voice, language, memory, and automation services on real devices and accounts (voice latency, agent permissions, provider access)
 - [ ] Sign and notarise the macOS build and verify a fresh installation
 
 See the [phased plan](docs/PLAN.md) for desktop and core milestones and the [bundle check guide](docs/RELEASE-CHECK.md) for packaging.
@@ -235,7 +237,7 @@ pnpm -F desktop build
 | Command | What it checks or runs |
 | --- | --- |
 | `pnpm -F desktop avsync [--mic]` | Audible lip-sync regression check (acoustic mode hears the bursts through a mic/loopback) |
-| `pnpm -F desktop audit:models` | Live2D rig audit when Cubism Core is available |
+| `pnpm -F desktop audit:models` | Iki rig audit and, with Cubism Core installed, the Live2D rigs |
 | `pnpm -F desktop console` | Protocol console for a connected core |
 | `pnpm build` | Local `Hikari.app` and DMG build |
 | `pnpm -F desktop check:bundle` | Built app contents and signing checks |

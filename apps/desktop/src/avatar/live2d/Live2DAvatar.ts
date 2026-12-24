@@ -1,3 +1,4 @@
+import { Turn } from "../layers/turn";
 // CSP-safe Pixi: the app's CSP forbids eval/new Function, which Pixi v8 otherwise uses
 // to generate shader/uniform sync code. Production builds enforce the CSP (dev didn't).
 import { getHitTestRegion, hasHitPixel } from "../hitTestPixels";
@@ -12,7 +13,7 @@ import type { CharacterPack } from "../characters";
 import { live2dRenderResolution } from "./renderResolution";
 
 import { installPoseRig, type DrawableModel } from "./poseRig";
-import { lipSyncIds } from "./lipSyncIds";
+import { lipSyncIds, vowelDriver } from "./lipSyncIds";
 import { LayerAnimator, type LayerFrame } from "../layers/animator";
 import { cubismOffsets, eyeOpenValue } from "../layers/mapping";
 import { loadTuning } from "../layers/tuning";
@@ -53,9 +54,10 @@ export class Live2DAvatar implements AvatarController {
   private p: Record<string, number> = {};
   /** Parameters the model declares for lip sync (its `LipSync` group); the official Mao uses ParamA. */
   private lipIds: string[] = [];
+  private vowels?: ReturnType<typeof vowelDriver>;
+  private speechLift = 0;
   private vis: Visemes = { ...ZERO_VISEMES };
-  private state: AvatarState = "idle";
-  private look = { x: 0, y: 0 };
+  private look = new Turn();
   private pendingHit: { x: number; y: number } | null = null;
   private lastHit: string | null = null;
   private pixelBlock = new Uint8Array(7 * 7 * 4);
@@ -98,6 +100,7 @@ export class Live2DAvatar implements AvatarController {
       const ids = a.core.getModel().parameters.ids;
       ids.forEach((id, i) => (a.p[id] = i));
       a.lipIds = lipSyncIds(a.model.internalModel, a.p);
+      a.vowels = vowelDriver(a.lipIds, a.p);
       // Blinks come from the life layer when the model has the standard lids (varied timing, blinks on gaze shifts).
       const ownBlink = a.p.ParamEyeLOpen !== undefined && a.p.ParamEyeROpen !== undefined;
       if (ownBlink) (a.model.internalModel as unknown as { eyeBlink?: unknown }).eyeBlink = undefined;
@@ -218,6 +221,13 @@ export class Live2DAvatar implements AvatarController {
     const f = this.f;
     if (!f) return;
     const t = f.lifeTime;
+    // Cubism uses the same target for eyes, head and body. Keep its head input for hair physics,
+    // then replace only its eye and torso contributions with the faster glance and slower turn.
+    const look = this.look;
+    this.addParam("ParamEyeBallX", look.eyeX - look.headX);
+    this.addParam("ParamEyeBallY", look.eyeY - look.headY);
+    this.addParam("ParamBodyAngleX", look.torso * 8 - look.headX * 10);
+    this.addParam("ParamAngleZ", 23 * look.headX * look.headY);
     // Layer 1: breath (slower and deeper asleep, from the posture), micro head sway on top of the motion.
     this.param("ParamBreath", Math.min(1, f.breath * f.breathDepth));
     const sway = f.sway;
@@ -238,7 +248,16 @@ export class Live2DAvatar implements AvatarController {
     const angry = this.layers.emotion.levels.get("angry") ?? 0;
     const openK = (1 - 0.15 * angry) * this.layers.tuning.face.mouthGain;
     // Drive whatever the model declares for lip sync, mapped through that parameter's own range.
-    for (const id of this.lipIds) this.paramNorm(id, Math.min(1, open * openK));
+    if (this.vowels) this.vowels(this.vis, openK, (id, amount) => this.paramNorm(id, amount));
+    else for (const id of this.lipIds) this.paramNorm(id, Math.min(1, open * openK));
+    // Rice has no mouth mesh controls, pitch or breath. Let the shoulders and torso carry the phrasing.
+    if (!this.lipIds.length && this.p.ParamShoulderL !== undefined) {
+      const lift = f.breath * f.breathDepth * 0.75 + this.speechLift * 1.3;
+      this.addParam("ParamShoulderL", lift);
+      this.addParam("ParamShoulderR", lift * 0.9);
+      this.addParam("ParamBodyAngleY", 0.6 * lift);
+      this.addParam("ParamAngleZ", this.speechLift * 1.4);
+    }
     // Preserve authored mouth shape on the speech rigs, including between words.
     const authoredForm = this.pack.speech && this.p.ParamMouthForm !== undefined
       ? this.core.getParameterValueByIndex(this.p.ParamMouthForm) * Math.max(0, Math.min(1, f.emotion.weight))
@@ -281,7 +300,6 @@ export class Live2DAvatar implements AvatarController {
 
   /** The posture cross-fades in the layer animator; a motion in progress keeps playing over it. */
   setState(state: AvatarState): void {
-    this.state = state;
     this.layers.setState(state);
   }
 
@@ -326,16 +344,15 @@ export class Live2DAvatar implements AvatarController {
   update(dt: number): void {
     if (this.destroyed) return;
     const f = this.f = this.layers.update(dt, { gesturing: this.isBusy() });
+    if (!this.lipIds.length) {
+      const target = visemesToLive2D(this.vis).open;
+      this.speechLift += (target - this.speechLift) * (1 - Math.exp(-dt / (target > this.speechLift ? 0.08 : 0.24)));
+    }
     this.updateExpression(f);
     if (f.cue && !this.isBusy()) this.playMotion(f.cue);
-    // Smooth look-at toward the face layer's gaze (cursor, state gaze, look-aways, saccades), slower when sleepy.
-    const k = 1 - Math.exp(-dt / (this.state === "sleeping" ? 0.8 : 0.12));
-    this.look.x += (f.gaze.x - this.look.x) * k;
-    this.look.y += (f.gaze.y - this.look.y) * k;
-    // Live2DModel.focus converts positions to a unit direction, which throws away distance
-    // and drives full-strength turns even for tiny cursor changes close to the centre.
     const gaze = this.pack.gazeScale ?? 1;
-    this.model.internalModel.focusController.focus(this.look.x * gaze, this.look.y * gaze, true);
+    this.look.step(dt, f.gaze.x * gaze, f.gaze.y * gaze, f.stateWeights.sleeping, f.gesture);
+    this.model.internalModel.focusController.focus(this.look.headX, this.look.headY, true);
     this.model.update(dt * 1000);
     this.app.render();
     if (this.pendingHit) this.readHit();

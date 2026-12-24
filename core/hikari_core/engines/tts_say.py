@@ -1,6 +1,6 @@
 """macOS `say` TTS: zero downloads, so the core speaks before any model is fetched.
 
-No phoneme timings; lips follow loudness (same approach as the dev fake core).
+Estimate phoneme boundaries from text and waveform locally.
 """
 
 from __future__ import annotations
@@ -10,9 +10,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..audio import TTS_RATE, loudness_phonemes, read_wav, resample
+from ..audio import TTS_RATE, read_wav, resample
 from ..text.language import has_devanagari
 from . import Speech
+from .align import aligned_phones
 
 log = logging.getLogger("hikari.tts")
 
@@ -48,7 +49,7 @@ class SayTTS:
         return Speech(
             samples=samples,
             rate=TTS_RATE,
-            phonemes=loudness_phonemes(samples, TTS_RATE),
+            phonemes=aligned_phones(text, samples, TTS_RATE),
             phoneme_source="aligner",
             language=language,
         )

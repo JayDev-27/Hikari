@@ -38,6 +38,11 @@ class WhisperSTT:
     def _model(self):
         return ModelHolder.get_model(self.repo, mx.float16)
 
+    def unload(self) -> None:
+        with self._lock:
+            if ModelHolder.model_path == self.repo:
+                ModelHolder.model = ModelHolder.model_path = None
+
     def warmup(self) -> None:
         self.transcribe(np.zeros(STT_RATE, dtype=np.float32), STT_RATE)
 

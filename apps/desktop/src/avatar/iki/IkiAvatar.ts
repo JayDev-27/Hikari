@@ -1,3 +1,4 @@
+import { Turn, bindDepth, depthPose } from "../layers/turn";
 import { getHitTestRegion, hasHitPixel } from "../hitTestPixels";
 import { IkiMotion, IkiPlayer } from "@ikijs/engine";
 import { loadIkiModel, StandardParameter, type IkiModel } from "@ikijs/format";
@@ -69,12 +70,15 @@ export class IkiAvatar implements AvatarController {
   private model!: IkiModel;
   private params = new Set<string>();
   private state: AvatarState = "idle";
+  private emphasis = 0;
   private mouth = { open: 0, form: 0 };
   private busyUntil = 0;
   /** A gesture's own expression, shown while it plays (it wins over the emotion's). */
   private gestureExpr: { id: string; until: number } | null = null;
   /** Expression currently asked of IkiMotion (null = none). */
   private expr: string | null = null;
+  private depth = false;
+  private turn = new Turn();
   private gazeHeld = false;
   private gesture: { name: string; pose: (t: number) => Pose; start: number; dur: number; scale: number; timed: boolean; fromArms?: Pose } | null = null;
   /** Arm/elbow offsets displayed last frame (before idle life), snapshotted for timed transitions. */
@@ -103,11 +107,26 @@ export class IkiAvatar implements AvatarController {
     try {
       const text = await (await fetch(pack.modelUrl!)).text();
       a.model = loadIkiModel(text);
+      a.depth = !pack.imported && bindDepth(a.model, pack.id);
       a.player = new IkiPlayer(a.canvas);
       const result = await a.player.load(a.model);
       if (result.failedTextures.length) console.warn(`[iki] ${pack.id}: ${result.failedTextures.length} texture(s) failed to load`);
       // Grab the context the player created (same canvas) for hit-test readback.
       a.gl = a.canvas.getContext("webgl2")!;
+      // Iki uploads the full 4K atlases with linear sampling. At desktop scale this skips
+      // thin outlines as the model moves. Cap the pyramid to avoid bleeding between atlas tiles.
+      const textures = (a.player as unknown as { textures?: (WebGLTexture | null)[] }).textures;
+      if (textures) {
+        const gl = a.gl;
+        for (const texture of textures) {
+          if (!texture) continue;
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 2);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          if (gl.getError() === gl.NO_ERROR) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
       for (const p of a.model.parameters) a.params.add(p.id);
       a.motion = new IkiMotion(a.model, (id) => a.player.getParameter(id), (id, v) => a.player.setParameter(id, v));
       a.frame();
@@ -320,7 +339,10 @@ export class IkiAvatar implements AvatarController {
     const gestureLeg = target.ParamLegShift ?? 0;
     const idleLeg = this.params.has("ParamLegShift") ? f.weightShift * idleAmplitude * (1 - Math.abs(gestureLeg)) : 0;
     const speaking = this.state === "speaking";
-    const life = idlePose(now / 1000 * idleTempo, idleLeg + gestureLeg, speaking, Math.min(1, this.mouth.open * 1.4));
+    // Head and hands follow the phrase envelope, not each vowel. Ease out after the final syllable.
+    const energy = Math.min(1, this.mouth.open * 1.4);
+    this.emphasis += (energy - this.emphasis) * (1 - Math.exp(-dt / (energy > this.emphasis ? 0.07 : 0.2)));
+    const life = idlePose(f.lifeTime * idleTempo, idleLeg + gestureLeg, f.stateWeights.speaking > 0.001, this.emphasis, f.stateWeights.speaking * (1 - f.gesture));
     for (const id of Object.keys(life)) life[id] *= idleAmplitude * Math.min(1.2, f.sway);
     // A timed gesture places the arms exactly (palms that must meet), so idle arm sway fades out under it.
     const clapArms = 1 - Math.max(smoother(Math.abs(timed.ParamElbowL ?? 0) / 40), smoother((timed.ParamClapReach ?? 0) / 0.15));
@@ -333,14 +355,31 @@ export class IkiAvatar implements AvatarController {
     life.ParamArmL *= leftArmIdle;
     life.ParamElbowL *= leftArmIdle;
     const open = Math.min(1, this.mouth.open * this.layers.tuning.face.mouthGain);
-    if (open > 0.01 || speaking) {
-      this.player.setParameter(StandardParameter.MouthOpen, Math.min(1, open * 1.1));
-      if (this.params.has(StandardParameter.MouthForm)) this.player.setParameter(StandardParameter.MouthForm, this.mouth.form);
-    }
     // Layer 2 posture (+ the settle after a gesture) and layer 4 smile, as offsets under the gesture's.
     const posture = cubismOffsets(f);
+    this.turn.step(dt, f.gaze.x, f.gaze.y, f.stateWeights.sleeping, f.gesture);
+    if (this.depth) {
+      // IkiMotion supplies the first 10 degrees of head travel. Let the chest catch up on wider turns.
+      posture.ParamAngleX += this.turn.headX * 8;
+      posture.ParamAngleY += this.turn.headY * 5;
+      posture.ParamBodyAngleX += this.turn.torso * 6;
+      posture.ParamBodyAngleZ -= this.turn.torso * 1.2;
+    }
     posture.ParamMouthForm = 0.35 * f.face.smile;
-    applyOffsets(access, addPoses(life, posture, target, timed, { ParamLegShift: idleLeg }), this.bases);
+    const offsets = addPoses(life, posture, target, timed, { ParamLegShift: idleLeg });
+    if (open > 0.01 || speaking) {
+      // Override even a laughing gesture for closed consonants. Save the pre-speech base so a
+      // final vowel cannot stick when playback stops between frames or the user interrupts.
+      offsets.ParamMouthOpenY = Math.min(1, open * 1.1) - access.get(StandardParameter.MouthOpen);
+      if (this.params.has(StandardParameter.MouthForm)) {
+        offsets.ParamMouthForm = this.mouth.form + 0.45 * offsets.ParamMouthForm - access.get(StandardParameter.MouthForm);
+      }
+    }
+    applyOffsets(access, offsets, this.bases);
+    if (this.depth) {
+      const pose = depthPose(access.get("ParamAngleX"), access.get("ParamAngleY"), f.gesture);
+      for (const [id, v] of Object.entries(pose)) if (this.params.has(id)) access.set(id, v);
+    }
     // Lids: blinks on gaze shifts, state (sleeping shut, working lowered) and emotion, over IkiMotion's own blink.
     if (f.eyeClose > 0.001 || f.eyeWiden > 0.001) {
       for (const id of [StandardParameter.EyeOpenLeft, StandardParameter.EyeOpenRight]) {

@@ -76,11 +76,12 @@ def speech_models(cfg) -> list[tuple[str, str | None, str]]:
     try:
         from .engines import stt_hima
 
-        if cfg.stt == "hima" and not cfg.stt_model:
+        if cfg.stt_provider == "local" and cfg.stt == "hima" and not cfg.stt_model:
             out.append((stt_hima.DEFAULT_REPO, stt_hima.DEFAULT_REVISION, "model.safetensors"))
     except (ImportError, AttributeError):
         pass
-    out.append(("hexgrad/Kokoro-82M", None, "kokoro-v1_0.pth"))
+    if cfg.tts_provider == "local":
+        out.append(("hexgrad/Kokoro-82M", None, "kokoro-v1_0.pth"))
     return out
 
 

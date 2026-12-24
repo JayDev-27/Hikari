@@ -51,7 +51,7 @@ export function TrainPanel({ voice, takes, progress, error, sendOp, onEvaluate, 
         <>
           <span className="vl-granted-icon"><IconCheck /></span>
           <h2>{voice.owner === "other" ? `${voice.speakerName ? `${voice.speakerName}'s` : "The"} voice is trained` : "Your voice is trained"}</h2>
-          <p className="vl-note">Trained on {saved} lines{voice.minutes ? `, ${voice.minutes.toFixed(1)} minutes` : ""}. Check the report, then compare it blind against the base voice.</p>
+          <p className="vl-note">Recorded {saved} lines{voice.minutes ? `, ${voice.minutes.toFixed(1)} minutes` : ""}. Check the report, then compare it blind against the base voice.</p>
           <div className="vl-row-actions">
             <button className="st-btn st-btn-primary" onClick={onEvaluate}>See the Report</button>
             <button className="st-btn" onClick={() => void sendOp(OPS.trainStart, voice.id)}>Train Again</button>
@@ -63,7 +63,7 @@ export function TrainPanel({ voice, takes, progress, error, sendOp, onEvaluate, 
           <h2>{voice.status === "failed" || progress?.stage === "failed" ? "Training didn't finish" : "Train the voice"}</h2>
           <p className="vl-note">
             {saved >= voice.minClips
-              ? `${saved} lines recorded. Training runs on this Mac and takes a while; Hikari keeps working meanwhile.`
+              ? `${saved} lines recorded. Kokoro learns your tone locally. One line is held back for comparison. The result may sound different from you.`
               : `Record at least ${voice.minClips} lines first (${saved} so far). More lines make a better voice: the full script has ${voice.targetClips}.`}
           </p>
           {progress?.stage === "failed" && progress.message && <p className="vl-error">{progress.message}</p>}

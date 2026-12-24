@@ -211,6 +211,6 @@ export function visemesFromSpectrum(freq: Float32Array, sampleRate: number, rms:
 export function visemesToLive2D(v: Visemes): { open: number; form: number } {
   const open = Math.min(1, v.aa * 1.0 + v.oh * 0.85 + v.ee * 0.6 + v.ou * 0.45 + v.ih * 0.35);
   const total = v.aa + v.ih + v.ou + v.ee + v.oh + 1e-6;
-  const form = (v.ih * 0.9 + v.ee * 0.6 - v.ou * 0.9 - v.oh * 0.5) / total;
+  const form = (v.ih * 0.9 + v.ee * 0.6 - v.ou * 0.9 - v.oh * 0.5) / Math.max(0.22, total);
   return { open, form: Math.max(-1, Math.min(1, form)) };
 }

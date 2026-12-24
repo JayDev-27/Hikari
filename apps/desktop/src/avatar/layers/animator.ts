@@ -106,6 +106,7 @@ export class LayerAnimator {
   private readonly breath: Breath;
 
   private t = 0;
+  private lidFollow = 0;
   private lifeTime = 0;
   private stateName: AvatarState = "idle";
   private enteredAt = 0;
@@ -257,7 +258,10 @@ export class LayerAnimator {
     // ---- layer 4: emotion and the eyelids/brows it shares with the posture.
     this.emotion.update(dt);
     const face = this.emotion.face();
-    const lids = posture.eyeOpen + face.eyes;
+    // Upper lids follow vertical eye travel. Filter only this small contribution so blinks stay crisp.
+    this.lidFollow += (gaze.y - this.lidFollow) * (1 - Math.exp(-dt / 0.085));
+    const lids = posture.eyeOpen + face.eyes + this.lidFollow * (this.lidFollow < 0 ? 0.14 : 0.06)
+      * (1 - stateWeights.sleeping);
     const lidClose = Math.max(0, Math.min(1, -lids));
     const eyeClose = 1 - (1 - blink) * (1 - lidClose);
     const eyeWiden = Math.max(0, Math.min(0.3, lids));

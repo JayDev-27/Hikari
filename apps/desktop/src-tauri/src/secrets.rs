@@ -24,8 +24,28 @@ pub struct SecretPresence {
     pub last4: Option<String>,
 }
 
-/// Provider ids are short lowercase slugs; anything else is refused before it reaches the Keychain.
+/// Validate at the native boundary too. Never store credentials or query parameters in an account name.
+pub fn valid_endpoint(raw: &str) -> bool {
+    if raw.len() > 512
+        || raw.contains(['@', '?', '#', '\\'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Ok(url) = tauri::Url::parse(raw) else {
+        return false;
+    };
+    url.has_host()
+        && (url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
+}
+
+/// Custom keys are scoped to the entire base URL. Switching endpoints never forwards a previous key.
 fn valid_provider(id: &str) -> bool {
+    if let Some(url) = id.strip_prefix("custom:") {
+        return valid_endpoint(url);
+    }
     !id.is_empty()
         && id.len() <= 32
         && id

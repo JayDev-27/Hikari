@@ -38,6 +38,11 @@ WARM_PHRASES = [
     "अरे,",
     "अरे वाह,",
     "Oh, nice!",
+    "Oh!",
+    "Oh, I see!",
+    "Hey!",
+    "Of course!",
+    "Sure!",
     "Oh, got it!",
     "Oh, right!",
     "Oh, wow!",
@@ -49,11 +54,21 @@ WARM_PHRASES = [
     "Arre haan!",
     "Arre haan,",
     "Arre wah!",
+    "Arre waah!",
+    "Oh, wait a minute!",
     "Chalo chalo!",
     "Achha,",
     "अरे वाह!",
     "नमस्ते!",
     "अच्छा,",
+    "Timer started.",
+    "टाइमर शुरू हो गया।",
+    "Time’s up!",
+    "समय पूरा हो गया।",
+    "How long from now?",
+    "कितनी देर बाद?",
+    "I can't check live weather.",
+    "मौसम की ताज़ा जानकारी नहीं है।",
 ]
 
 
@@ -63,11 +78,14 @@ class CachedTTS:
         self.name = inner.name
         self.max_chars = max_chars
         self.max_entries = max_entries
-        # (text, voice) -> (speech, the language it was requested with); the voice belongs in the key
-        # because the same sentence spoken by two characters is two different clips (#132)
-        self._cache: OrderedDict[tuple[str, str | None], tuple[Speech, str]] = OrderedDict()
+        # (text, resolved voice, language for remote engines) -> (speech, the language it was requested with);
+        # the voice belongs in the key because the same sentence spoken by two characters is two different clips
+        # (#132), and a remote engine may vary audio by language while a local one chooses its voice by script.
+        # A Voice Lab adapter change bumps voice_revision, which clears the cache below.
+        self._cache: OrderedDict[tuple[str, str | None, str], tuple[Speech, str]] = OrderedDict()
         self._lock = threading.Lock()
         self.hits = 0
+        self._revision = 0
 
     def synthesize(self, text: str, language: str, voice: str | None = None) -> Speech:
         if len(text) > self.max_chars:
@@ -75,8 +93,13 @@ class CachedTTS:
         # Key by the voice that will really speak: a pack voice the engine lacks falls back to the language default,
         # and must still hit the clips warmed at start-up with no voice requested.
         voice_for = getattr(self.inner, "voice_for", None)
-        key = (text, voice_for(text, voice) if voice_for else voice)
+        resolved = voice_for(text, voice) if voice_for else voice
+        key = (text, resolved, language if getattr(self.inner, "remote", False) else "")
         with self._lock:
+            revision = getattr(self.inner, "voice_revision", 0)
+            if revision != self._revision:
+                self._cache.clear()
+                self._revision = revision
             hit = self._cache.get(key)
             if hit is not None:
                 self._cache.move_to_end(key)
@@ -89,12 +112,31 @@ class CachedTTS:
         speech = self.inner.synthesize(text, language, voice)
         if len(speech.samples):
             with self._lock:
+                if revision != getattr(self.inner, "voice_revision", 0):
+                    return speech
                 self._cache[key] = (_copy(speech, speech.language), language)
                 while len(self._cache) > self.max_entries:
                     self._cache.popitem(last=False)
         return speech
 
+    def resize(self, limit: int) -> None:
+        with self._lock:
+            self.max_entries = limit
+            while len(self._cache) > limit:
+                self._cache.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._cache.clear()
+
+    def unload(self) -> None:
+        self.clear()
+        if release := getattr(self.inner, "unload", None):
+            release()
+
     def warmup(self) -> None:
+        if getattr(self.inner, "remote", False):
+            return  # never send warmup phrases to a metered provider
         inner = getattr(self.inner, "warmup", None)
         if inner:
             inner()

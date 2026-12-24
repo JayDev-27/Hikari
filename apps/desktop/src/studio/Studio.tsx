@@ -3,7 +3,7 @@ import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ACTIVE_KEY, activeCharacterId, setActiveCharacterId, type CharacterPack } from "../avatar/characters";
-import { builtinPacks, deleteUserPack, importModel, listPacks, listPacksStrict, type ImportResult } from "../avatar/packs";
+import { builtinPacks, canChooseRig, cubismAvailable, saveRig, type Rig, deleteUserPack, importModel, listPacks, listPacksStrict, type ImportResult } from "../avatar/packs";
 import { CharacterPreview, type PreviewHandle } from "./CharacterPreview";
 import { Subscriptions } from "../util/subscriptions";
 import { characterHue, groupPacks, initials, languageName, moveLabel, parseModelInfo, personaSection, previewMoves, removeUserPackFlow, rendererLabel, type ModelInfo } from "./format";
@@ -79,6 +79,20 @@ export function Studio() {
     setActive(p.id);
     if (inTauri()) await emitTo("stage", "character://select", p.id);
     toast({ kind: "ok", title: `${p.displayName} is now on your desktop.` });
+  };
+
+  const switchRig = async (current: CharacterPack, rig: Rig) => {
+    try {
+      saveRig(current, rig);
+      const replacement = builtinPacks().find(p => p.id === current.id);
+      if (!replacement) return;
+      setPacks(all => all.map(p => p === current ? replacement : p));
+      if (inTauri() && current.id === activeCharacterId()) {
+        await emitTo("stage", "character://select", current.id);
+      }
+    } catch {
+      toast({ kind: "error", title: "Couldn’t apply the model change." });
+    }
   };
 
   const doImport = useCallback(
@@ -232,7 +246,8 @@ export function Studio() {
       <main className="st-main">
         {pack ? (
           <Detail
-            key={pack.id}
+            key={pack.id + ":" + pack.renderer}
+            onRig={(rig) => void switchRig(pack, rig)}
             pack={pack}
             isActive={pack.id === active}
             busy={busy}
@@ -369,9 +384,10 @@ function Sidebar({ groups, selected, active, query, onQuery, onSelect, searchRef
   );
 }
 
-function Detail({ pack, isActive, busy, onUse, onImportFile, onImportFolder, onDelete }: {
+function Detail({ pack, isActive, busy, onRig, onUse, onImportFile, onImportFolder, onDelete }: {
   pack: CharacterPack;
   isActive: boolean;
+  onRig: (rig: Rig) => void;
   busy: boolean;
   onUse: () => void;
   onImportFile: () => void;
@@ -440,6 +456,20 @@ function Detail({ pack, isActive, busy, onUse, onImportFile, onImportFolder, onD
         <header className="st-head">
           <h1>{pack.displayName}</h1>
           <p className="st-meta">{meta.join("  ·  ")}</p>
+          {canChooseRig(pack) && (
+            <div className="st-rig" role="group" aria-label="Full-body model">
+              <span>Full-body model</span>
+              {(["live2d", "iki"] as const).map(rig => {
+                const missing = rig === "live2d" && !cubismAvailable();
+                return <button type="button" key={rig} disabled={busy || missing}
+                  title={missing ? "Install Cubism Core to use this model" : undefined}
+                  aria-pressed={pack.renderer === rig}
+                  onClick={() => { if (pack.renderer !== rig) onRig(rig); }}>
+                  {rig === "live2d" ? "Cubism" : "Iki"}
+                </button>;
+              })}
+            </div>
+          )}
           <div className="st-cta">
             {pack.modelUrl ? (
               isActive ? (

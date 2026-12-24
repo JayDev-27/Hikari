@@ -184,3 +184,11 @@ class TestLanguageRules:
         assert "Reply in the language the user just used" in p
         assert "When you can't tell which language the user used, reply in Hinglish" in p
         assert "Hinglish in Latin letters. Reply in Hinglish" not in p
+
+
+def test_first_strong_stop_does_not_wait_for_the_next_token():
+    s = SentenceSplitter()
+    assert s.feed("Oh, wow!") == ["Oh, wow!"]
+    assert s.feed(" Two more.") == []
+    assert s.flush() == ["Two more."]
+    assert SentenceSplitter().feed("नमस्ते।") == ["नमस्ते।"]

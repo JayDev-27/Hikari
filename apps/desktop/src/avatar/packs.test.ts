@@ -1,6 +1,6 @@
 import { loadIkiModel } from "@ikijs/format";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { builtinPacks, userUrl } from "./packs";
+import { builtinPacks, canChooseRig, saveRig, userUrl } from "./packs";
 import { GESTURES as IKI_GESTURES } from "./iki/gestures";
 import { personaSummary } from "../studio/Studio";
 import { foldChat } from "../chat/Chat";
@@ -20,7 +20,36 @@ const SECTIONS = [
 const GESTURES = ["wave", "shrug", "facepalm", "laugh", "shy_look_away", "think_chin", "clap", "point", "pout", "cross_arms", "head_pat_react", "nod", "head_tilt", "bow"];
 
 describe("built-in character packs", () => {
-  const packs = builtinPacks();
+  const packs = builtinPacks(() => "iki");
+  const cubism = builtinPacks(() => "live2d");
+
+  it("can render every supplied persona in Cubism, keeping Iki as a per-character choice", () => {
+    expect(cubism).toHaveLength(9);
+    for (const p of cubism) {
+      expect(p.renderer).toBe("live2d");
+      expect(p.modelUrl).toMatch(/\.model3\.json$/);
+      expect(p.personaText).toBe(packs.find(q => q.id === p.id)?.personaText);
+      expect(canChooseRig(p)).toBe(p.importSlot === true);
+      expect(canChooseRig({ ...p, source: "user" })).toBe(false);
+    }
+  });
+
+  it("uses Cubism when installed, remembers Iki for one pack and falls back without the SDK", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", { Live2DCubismCore: {} });
+    vi.stubGlobal("localStorage", { getItem: store.get.bind(store), setItem: store.set.bind(store) });
+    try {
+      expect(builtinPacks().every(p => p.renderer === "live2d")).toBe(true);
+      const reze = cubism.find(p => p.id === "reze")!;
+      saveRig(reze, "iki");
+      expect(builtinPacks().filter(p => p.renderer === "iki").map(p => p.id)).toEqual(["reze"]);
+      saveRig(reze, "live2d");
+      vi.stubGlobal("window", {});
+      expect(builtinPacks().filter(p => p.renderer === "iki")).toHaveLength(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("resolves all nine native characters (Live2D or Iki) and their replaceable slots", () => {
     expect(packs.map((p) => p.id).sort()).toEqual(["cheng-xiaoshi", "haru", "hiyori", "lu-guang", "makima", "mao", "reze", "rice", "rize"]);
@@ -43,7 +72,7 @@ describe("built-in character packs", () => {
   const models = import.meta.glob<Model>("../../../../characters/*/model/*.model3.json", { eager: true, import: "default" });
   const files = import.meta.glob("../../../../characters/*/model/**/*", { query: "?url" });
 
-  it.each(packs.filter((p) => p.importSlot && p.renderer === "live2d"))("$displayName has matching motion, physics, texture and expression files", (p) => {
+  it.each(cubism.filter((p) => p.importSlot && p.renderer === "live2d"))("$displayName has matching motion, physics, texture and expression files", (p) => {
     const root = `../../../../characters/${p.id}/`;
     const refs = models[root + p.modelPath].FileReferences;
     const asset = (name: string) => expect(files).toHaveProperty([root + "model/" + name]);

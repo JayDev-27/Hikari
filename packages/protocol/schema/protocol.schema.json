@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hikari.local/protocol/0.2.0",
+  "$id": "https://hikari.local/protocol/0.3.0",
   "title": "HikariProtocol",
   "description": "Hikari UI <-> core wire protocol. Every frame is an Envelope (JSON text frame over WebSocket ws://127.0.0.1:<port>/ws). Bump protocolVersion on any change; minor = additive, major = breaking.",
-  "x-protocolVersion": "0.2.0",
+  "x-protocolVersion": "0.3.0",
   "$ref": "#/$defs/Envelope",
   "$defs": {
     "Envelope": {
@@ -18,7 +18,7 @@
         "v": {
           "type": "string",
           "description": "protocolVersion of the sender, semver",
-          "const": "0.2.0"
+          "const": "0.3.0"
         },
         "type": {
           "$ref": "#/$defs/MessageType"
@@ -64,6 +64,7 @@
         "tool.request",
         "tool.confirm",
         "tool.result",
+        "settings.update",
         "memory.query",
         "memory.results",
         "memory.upsert",
@@ -439,6 +440,16 @@
         }
       }
     },
+    "SettingsUpdate": {
+      "type": "object",
+      "description": "Live desktop preferences. Provider credentials and endpoints stay with the native supervisor.",
+      "additionalProperties": false,
+      "required": ["profile", "language"],
+      "properties": {
+        "profile": { "type": "string", "enum": ["auto", "lite", "standard", "max"] },
+        "language": { "type": "string", "enum": ["auto", "en", "hi", "hinglish"] }
+      }
+    },
     "MemoryQuery": {
       "type": "object",
       "properties": {
@@ -737,6 +748,7 @@
     "tool.request": "ToolRequest",
     "tool.confirm": "ToolConfirm",
     "tool.result": "ToolResult",
+    "settings.update": "SettingsUpdate",
     "memory.query": "MemoryQuery",
     "memory.results": "MemoryResults",
     "memory.upsert": "MemoryItem",

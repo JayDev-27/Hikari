@@ -5,7 +5,8 @@ Each character lives in `characters/<id>/`:
 ```
 character.json   # committed
 persona.md       # committed (M2)
-model/           # authored Cubism exports for Makima, Reze, Rize, Lu Guang and Cheng Xiaoshi. Sample models are fetched separately.
+source/character.live2d.json  # alternate Cubism descriptor for dual-rig packs
+model/           # authored Cubism and Iki exports for Makima, Reze, Rize, Lu Guang and Cheng Xiaoshi. Sample models are fetched separately.
 ```
 
 ## `character.json`
@@ -14,7 +15,7 @@ model/           # authored Cubism exports for Makima, Reze, Rize, Lu Guang and 
 |---|---|---|
 | `id` | string | folder name |
 | `displayName` | string | |
-| `renderer` | `"live2d"` \| `"vrm"` | |
+| `renderer` | `"iki"` \| `"live2d"` \| `"vrm"` | |
 | `modelPath` | string \| null | relative to the pack; `null` = empty slot ("Import your own model for this character") |
 | `scale` | number? | fit multiplier |
 | `gazeScale` | number? | amplitude of cursor tracking, with 1 as the default |
@@ -32,7 +33,11 @@ model/           # authored Cubism exports for Makima, Reze, Rize, Lu Guang and 
 
 Persona files follow [`PERSONA_FORMAT.md`](PERSONA_FORMAT.md). Imported packs live in `~/Library/Application Support/com.hikari.companion/characters/<id>/` and override a built-in pack with the same id.
 
-Makima, Reze, Rize, Lu Guang and Cheng Xiaoshi have built-in Live2D models with physics, expressions and gesture motions. Removing an imported replacement restores the built-in rig.
+Makima, Reze, Rize, Lu Guang and Cheng Xiaoshi have both Cubism and Iki exports. Character Studio saves a per-character rig choice on this Mac. The default is Cubism with the SDK installed, otherwise Iki. The renderer, motion and expression maps, pose rig and license come from the same descriptor. The persona and memory ID stay the same. Imported models override either preference. Removing an import restores the chosen built-in rig.
+
+## Checking the rigs
+
+The audit loads each Iki model through the renderer’s format validator, checks face controls, expressions, motion references and atlases, then exercises mesh folds and hair physics. Intentional closures include blinks, the folding mouth and joint patches at rest. The test suite also checks signature gesture names. The Cubism audit covers the four samples and the five alternate exports. Rice has no animated mouth, so her shoulders and head follow speech. Mao uses five vowel meshes.
 
 ## Checking and fixing a Live2D rig
 

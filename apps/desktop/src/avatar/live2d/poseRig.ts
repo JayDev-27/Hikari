@@ -80,7 +80,7 @@ function armDeformer(rest: Float32Array, centers: [number, number, number], pixe
     while (k + 2 < indices.length && rest[indices[k + 1]] < x) k++;
     const a = indices[k], b = indices[Math.min(k + 1, indices.length - 1)];
     const mix = clamp((x - rest[a]) / (rest[b] - rest[a] || 1));
-    const upper = 0.6 * smooth((t - 0.10) / 0.09) * smooth((0.37 - t) / 0.09);
+    const upper = 0.95 * smooth((t - 0.065) / 0.07) * smooth((0.41 - t) / 0.12);
     // Crossfade into the rigid hand at its painted wrist, including the narrow
     // strip above the cuff. Wrist height differs between sides and costumes.
     const wristFade = wristY === undefined
@@ -146,6 +146,9 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
     if (i >= 0) deforms.set(i, handDeformer(rest[i], ...hand.wrist, ppu, hand.breadth ?? 1));
   }
 
+  const bodyIndex = ids.indexOf("Body");
+  const torso = rest[bodyIndex];
+  const shoulderRow = bodyIndex >= 0 ? rowSampler(torso, Math.max(...torso.filter((_, j) => j % 2 === 1))) : null;
   for (const arm of rig.arms ?? []) {
     const i = ids.indexOf(arm.drawable);
     if (i < 0) continue;
@@ -158,10 +161,24 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
       : deforms.get(i);
     const wrist = splitHand ?? rig.hands.find(h => h.drawable === arm.drawable);
     const preserveWidth = armDeformer(rest[i], arm.centers, ppu, wrist?.wrist[1]);
+    // The native reach rotates the cut edge of the upper arm away from the vest.
+    // Attach the shoulder cap to the chest, fading to the animated arm before the elbow.
+    const cap = Math.max(...rest[i].filter((_, j) => j % 2 === 1));
+    const inward = (arm.drawable === "leftArm1" ? 3 : arm.drawable === "rightArm1" ? -3 : 0) / ppu;
+    const anchors: { j: number; weight: number; follow: (v: Float32Array, axis: number) => number }[] = [];
+    for (let j = 0; shoulderRow && j < rest[i].length; j += 2) {
+      const weight = 1 - smooth((cap - rest[i][j + 1]) * ppu / 92);
+      if (weight > 0) anchors.push({ j, weight, follow: shoulderRow(rest[i][j]) });
+    }
     deforms.set(i, (v, out) => {
       if (hand) hand(v, out);
       else out.set(v);
       preserveWidth(v, out);
+      const chest = drawables.vertexPositions[bodyIndex];
+      for (const { j, weight, follow } of anchors) {
+        out[j] += weight * (rest[i][j] + inward + follow(chest, 0) - out[j]);
+        out[j + 1] += weight * (rest[i][j + 1] + follow(chest, 1) - out[j + 1]);
+      }
     });
     if (skinIndex >= 0) {
       const key = (x: number, y: number) => [x, y].map(v => Math.round(v * ppu * 100)).join(",");
@@ -208,11 +225,26 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
     });
   }
 
-  const headIndex = ids.indexOf("Head"), bodyIndex = ids.indexOf("Body");
+  const headIndex = ids.indexOf("Head");
   const head = rest[headIndex];
   const neck = Math.min(...head.filter((_, j) => j % 2 === 1));
   const crown = Math.max(...head.filter((_, j) => j % 2 === 1));
-  let roll = 0;
+  let roll = 0, sinYaw = 0, sinPitch = 0, narrow = 0;
+  // The five layered exports translate the head by just four pixels at full yaw.
+  // Derive one shared curved surface from the eye bounds, including off-centre faces.
+  // Compute depth once in rest space so eyelids, irises and mouth stay registered.
+  const eyes = ids.flatMap((id, i) => /^Gaze[01]$/.test(id) ? [...rest[i]] : []);
+  const xs = eyes.filter((_, i) => i % 2 === 0);
+  const ys = eyes.filter((_, i) => i % 2 === 1);
+  const faceX = eyes.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0;
+  const faceY = eyes.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0;
+  const radius = eyes.length ? (Math.max(...xs) - Math.min(...xs)) * 0.82 : 0;
+  function projection(x: number, y: number) {
+    if (!(radius > 0)) return { depth: 0, side: 0 };
+    const u = (x - faceX) / radius, v = (y - faceY) / (crown - neck);
+    const surface = Math.exp(-0.72 * u * u - 4 * v * v);
+    return { depth: radius * (0.22 + 0.78 * surface), side: (x - faceX) * surface };
+  }
   if (bodyIndex >= 0) {
     // The head and body textures overlap along horizontal mesh rows at the collar.
     // Match each head column to the moving torso there, including through breathing.
@@ -224,10 +256,10 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
       Math.max(...head.filter((_, j) => j % 2 === 0))) / 2;
     for (const [i, id] of ids.entries()) {
       if (!/^(Head$|Gaze|Blink|Brow|Mouth$|LipShape|hair)/i.test(id)) continue;
-      const columns: { head: ReturnType<typeof headRow>; torso: ReturnType<typeof torsoRow>; tilt: number }[] = [];
+      const columns: { head: ReturnType<typeof headRow>; torso: ReturnType<typeof torsoRow>; depth: number; side: number; tilt: number }[] = [];
       for (let j = 0; j < rest[i].length; j += 2) {
         const x = rest[i][j];
-        columns.push({ head: headRow(x), torso: torsoRow(x),
+        columns.push({ head: headRow(x), torso: torsoRow(x), ...projection(x, rest[i][j + 1]),
           tilt: smooth((rest[i][j + 1] - neck) / ((crown - neck) * 0.32)) });
       }
       deforms.set(i, (v, out) => {
@@ -239,8 +271,8 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
           const bx = col.torso(liveBody, 0), by = col.torso(liveBody, 1);
           const x = v[j] - col.head(liveHead, 0) - pivotX;
           const y = v[j + 1] - col.head(liveHead, 1) - neck;
-          out[j] = pivotX + bx + x + col.tilt * ((c - 1) * x - s * y);
-          out[j + 1] = neck + by + y + col.tilt * (s * x + (c - 1) * y);
+          out[j] = pivotX + bx + x + col.tilt * ((c - 1) * x - s * y + col.depth * sinYaw - col.side * narrow);
+          out[j + 1] = neck + by + y + col.tilt * (s * x + (c - 1) * y + col.depth * sinPitch);
         }
       });
     }
@@ -296,7 +328,15 @@ export function installPoseRig(core: DrawableModel, rig: PoseRig, texture: numbe
     return out;
   };
   const tilt = parameters.ids.indexOf("ParamAngleZ");
+  const yaw = parameters.ids.indexOf("ParamAngleX");
+  const pitch = parameters.ids.indexOf("ParamAngleY");
+  const degrees = (i: number) => Math.max(-30, Math.min(30, parameters.values[i] ?? 0));
   return () => {
+    // Keep turns inside the available side art. The projection fades out at the collar.
+    const angle = degrees(yaw) * 0.42 * Math.PI / 180;
+    sinYaw = Math.sin(angle);
+    narrow = 1 - Math.cos(angle);
+    sinPitch = Math.sin(degrees(pitch) * 0.26 * Math.PI / 180);
     roll = Math.max(-3, Math.min(3, (parameters.values[tilt] ?? 0) * 0.22)) * Math.PI / 180;
     updated.clear();
   };

@@ -74,7 +74,7 @@ your `uv` install. `install` is safe to run again. Tokens are never copied into 
 | Command | STT | LLM | TTS |
 |---|---|---|---|
 | `uv run hikari-core` (`--engines auto`) | Hima-ASR (`--stt whisper` for Whisper) | Ollama / cloud | Kokoro; falls back to macOS `say` if the speech extra is missing |
-| `uv run hikari-core --engines say` | Hima-ASR | Ollama / cloud | macOS `say` (lips follow loudness) |
+| `uv run hikari-core --engines say` | Hima-ASR | Ollama / cloud | macOS `say` (estimated phone timing, loudness fallback) |
 | `uv run hikari-core --engines mock` | fake | canned reply | tone + fake phonemes: no models and no network (tests, CI, protocol work) |
 
 ### Replay a recorded turn
@@ -102,6 +102,7 @@ See [fixture format](../fixtures/turns/README.md) for what the file contains.
 
 ```bash
 uv run hikari-core --llm-model qwen3.5:9b                         # another Ollama model
+HIKARI_KEY_NVIDIA=… uv run hikari-core --llm-provider nvidia      # NVIDIA NIM
 HIKARI_KEY_GROQ=… uv run hikari-core --llm-provider groq          # Groq, Cerebras, OpenRouter, OpenAI
 uv run hikari-core --llm-provider lmstudio --llm-base-url http://127.0.0.1:1234/v1 --llm-model <id>   # any OpenAI-compatible server
 HIKARI_KEY_GROQ=… HIKARI_KEY_CEREBRAS=… uv run hikari-core --llm-provider groq --llm-fallback cerebras,ollama
@@ -186,7 +187,10 @@ The core remembers things about the user between conversations, per character, i
 - **Recall:** each user message gets that character's 6 best-matching memories, attached to the message itself (like
   the language hint), never to the system prompt or the history, so the LLM's cached prompt prefix is unchanged.
   Search is SQLite FTS5 words (Devanagari-safe) plus trigrams (romanised Hinglish spelled different ways), fused with
-  reciprocal-rank fusion and weighted by importance and recency.
+  reciprocal-rank fusion and weighted by importance and recency. With sqlite-vec from the speech extra and
+  [local Ollama embeddings](../docs/CONNECTIONS.md#speech-and-local-memory), semantic matches join the results.
+  Indexing runs in idle batches. Edits and deletes invalidate vectors. Important facts and character information
+  can be recalled independently of exact wording. Recap requests include a summary of recent memories.
 - **Writing:** after 45 s without a turn, one LLM pass reads the new exchanges and the related memories and adds or
   updates facts about the user (and things she said about herself), mem0-style. Replaced facts are kept but hidden.
   Waiting matters: Ollama keeps one prompt cache, so extracting right after a reply would evict the next turn's
@@ -371,11 +375,21 @@ Every frame the core sends in the tests is validated against `protocol.schema.js
     start), the `say` test clips score 0.91–0.99 when complete and mostly 0.01–0.41 when cut mid-sentence. The
     complete Hinglish clip scored 0.11, though, so it would wait for the 1.5 s forced end. It needs testing with a
     person in the app.
-- **Not implemented yet:**
-  - `memory.query` returns an empty result, and `memory.upsert` / `memory.delete` return
-    `error memory.*_failed` (M5);
-  - Voice Lab returns `error voice_lab.not_implemented` (M6);
-  - tools (M7).
+
+## Profiles, Voice Lab and tools
+
+The stage sends `settings.update` for language and hardware profile on connection and on change. The managed
+core also receives the initial profile before warmup. For standalone use set `HIKARI_PROFILE` to `auto`, `lite`,
+`standard` or `max`. Light loads local speech on demand and releases it after 90 seconds idle. Balanced warms
+speech and releases it after ten minutes. Max keeps it resident. Actual release is checked every 15 seconds.
+Model selections, endpoints and credentials come from the launch environment.
+
+[Voice Lab](../voices/README.md) uses `voice_lab.event` for consent, recording, training, evaluation and selection.
+Mock and replay sessions use transient voice and memory databases unless explicitly configured. Use
+`HIKARI_VOICE_DB` and `HIKARI_MEMORY_DB` to choose separate persistent test files.
+
+Built-in timers and app launches use the core tool flow. [External agents and MCP](../docs/CONNECTIONS.md)
+use explicit requests in desktop Chat with native approval.
 
 ## Latency
 
@@ -431,3 +445,8 @@ change. With `--stt whisper`, voice turns take about 1.3 s longer.
 
 These are push-to-talk turns measured from key release. Always-listening turns will add the VAD and turn-detection
 wait (~200–300 ms, research 03).
+
+
+## MCP and agent clients
+
+With the core running, `uv run hikari-mcp` or `uv run hikari-core --mcp` starts the local stdio MCP server. Set `HIKARI_PORT` for another loopback port. See the [connections guide](../docs/CONNECTIONS.md) for client registration and the separate desktop commands for external agents.

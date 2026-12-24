@@ -1,5 +1,6 @@
 mod audit;
 mod confirm;
+mod connections;
 mod core_supervisor;
 mod dock;
 mod hotkeys;
@@ -64,6 +65,9 @@ pub fn run() {
             secrets::secret_set,
             secrets::secret_status,
             secrets::secret_delete,
+            connections::mcp_command,
+            connections::connection_models,
+            connections::ask_connection,
             settings_store::settings_load,
             settings_store::settings_save,
             profile_photo::profile_photo_set,
