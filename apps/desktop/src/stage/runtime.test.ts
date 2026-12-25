@@ -286,11 +286,12 @@ describe("StageRuntime native interaction contracts (#75)", () => {
     const startOrder = mockVoice.pttDown.mock.invocationCallOrder[0];
     expect(stop.mock.invocationCallOrder[0]).toBeLessThan(startOrder);
     expect(clear.mock.invocationCallOrder[0]).toBeLessThan(startOrder);
-    const visemeIndex = mockAvatar.setVisemes.mock.calls.findIndex(([value]) =>
+    const visemeMock = mockAvatar.setVisemes as Mock;
+    const visemeIndex = visemeMock.mock.calls.findIndex(([value]) =>
       JSON.stringify(value) === JSON.stringify({ aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 }));
     const idleIndex = (state.setState as Mock).mock.calls.findIndex(([value]) => value === "idle");
     const bargeIndex = mockSend.mock.calls.findIndex(([event]) => event === "barge_in");
-    expect(mockAvatar.setVisemes.mock.invocationCallOrder[visemeIndex]).toBeLessThan(startOrder);
+    expect(visemeMock.mock.invocationCallOrder[visemeIndex]).toBeLessThan(startOrder);
     expect((state.setState as Mock).mock.invocationCallOrder[idleIndex]).toBeLessThan(startOrder);
     expect(mockSend.mock.invocationCallOrder[bargeIndex]).toBeLessThan(startOrder);
     await mockVoice.pttDown.mock.results[0].value;
