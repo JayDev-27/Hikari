@@ -7,6 +7,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkFolds, checkPhysics } from "@ikijs/engine";
+import { loadIkiModel } from "@ikijs/format";
 import { coreAvailable, loadCore } from "./core.mjs";
 
 /** Parameters every standard rig is expected to drive, with their conventional ranges. */
@@ -304,11 +306,11 @@ export function auditPhysics(pj, pid, paramRange) {
 }
 
 /** Audit the Hikari character.json against the model it points at. */
-export function auditPack(packDir, modelAudit) {
+export function auditPack(packDir, modelAudit, descriptor) {
   const f = [];
   const e = (code, msg) => f.push({ level: "error", code, msg });
   const w = (code, msg) => f.push({ level: "warn", code, msg });
-  const pj = JSON.parse(readFileSync(join(packDir, "character.json"), "utf8"));
+  const pj = descriptor ?? JSON.parse(readFileSync(join(packDir, "character.json"), "utf8"));
   const m3 = JSON.parse(readFileSync(join(packDir, pj.modelPath), "utf8"));
   const groups = m3.FileReferences?.Motions ?? {};
   for (const [tag, m] of Object.entries(pj.motionMap ?? {})) {
@@ -334,15 +336,12 @@ export function auditPack(packDir, modelAudit) {
 // ---------------------------------------------------------------- CLI
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  // Cubism Core is licensed and git-ignored (pnpm fetch:assets --sdk …): CI has none, so skip rather than fail.
-  if (!coreAvailable()) {
-    console.log("audit:models skipped — Cubism Core not installed (pnpm -F desktop fetch:assets --sdk <CubismSdkForWeb.zip>)");
-    process.exit(0);
-  }
   const here = dirname(fileURLToPath(import.meta.url));
   const argv = process.argv.slice(2);
   const di = argv.indexOf("--dir");
-  const root = di >= 0 ? resolve(argv.splice(di, 2)[1]) : join(here, "../../public/characters");
+  // CI runs the audit before Vite has synced the public directory.
+  const synced = join(here, "../../public/characters");
+  const root = di >= 0 ? resolve(argv.splice(di, 2)[1]) : existsSync(synced) ? synced : join(here, "../../../../characters");
   const verbose = argv.includes("-v") && argv.splice(argv.indexOf("-v"), 1);
   const only = argv;
   let errors = 0;
@@ -350,18 +349,85 @@ if (isMain) {
     if (only.length && !only.includes(id)) continue;
     const packDir = join(root, id);
     if (!statSync(packDir).isDirectory() || !existsSync(join(packDir, "character.json"))) continue;
-    const pj = JSON.parse(readFileSync(join(packDir, "character.json"), "utf8"));
-    if (!pj.modelPath || !existsSync(join(packDir, pj.modelPath))) { console.log(`${id}: no model, skipped`); continue; }
-    if (!pj.modelPath.endsWith(".model3.json")) { console.log(`${id}: ${pj.renderer ?? "non-Live2D"} model, skipped (Cubism audit only)`); continue; }
-    const r = await auditModel(join(packDir, pj.modelPath));
-    for (const x of auditPack(packDir, r)) (x.level === "error" ? r.errors : r.warnings).push({ code: x.code, msg: x.msg });
-    errors += r.errors.length;
-    const s = r.stats;
-    console.log(`\n${id}  params ${s.parameters} · parts ${s.parts} · drawables ${s.drawables} · canvas ${s.canvas} · motions ${s.motions} · expressions ${s.expressions} · textures ${s.textureSizes}`);
-    console.log(`  ${r.errors.length} error(s), ${r.warnings.length} warning(s)`);
-    for (const x of r.errors) console.log(`  ✗ [${x.code}] ${x.msg}`);
-    for (const x of r.warnings) console.log(`  ! [${x.code}] ${x.msg}`);
-    if (verbose) for (const x of r.info) console.log(`  · [${x.code}] ${x.msg}`);
+    const primary = JSON.parse(readFileSync(join(packDir, "character.json"), "utf8"));
+    const manifest = join(here, "../../../../characters", id, "source/character.live2d.json");
+    const alternate = di < 0 && primary.renderer === "iki" && existsSync(manifest)
+      ? JSON.parse(readFileSync(manifest, "utf8")) : null;
+    for (const pj of alternate ? [primary, alternate] : [primary]) {
+      if (!pj.modelPath || !existsSync(join(packDir, pj.modelPath))) {
+        if (pj.renderer === "iki" || alternate === pj) {
+          console.log(`${id}: missing model ${pj.modelPath}`);
+          errors++;
+        } else console.log(`${id}: no model, skipped`);
+        continue;
+      }
+      let r;
+      if (pj.renderer === "iki") r = auditIki(packDir, pj);
+      else if (pj.modelPath.endsWith(".model3.json") && coreAvailable()) {
+        r = await auditModel(join(packDir, pj.modelPath));
+        for (const x of auditPack(packDir, r, pj)) (x.level === "error" ? r.errors : r.warnings).push(x);
+      } else {
+        console.log(`${id}: skipped (unsupported renderer or Cubism Core unavailable)`);
+        continue;
+      }
+      errors += r.errors.length;
+      const s = r.stats;
+      console.log(`\n${id} (${pj.renderer})  params ${s.parameters} · parts ${s.parts} · drawables ${s.drawables} · canvas ${s.canvas} · motions ${s.motions} · expressions ${s.expressions} · textures ${s.textureSizes}`);
+      console.log(`  ${r.errors.length} error(s), ${r.warnings.length} warning(s)`);
+      for (const x of r.errors) console.log(`  ✗ [${x.code}] ${x.msg}`);
+      for (const x of r.warnings) console.log(`  ! [${x.code}] ${x.msg}`);
+      if (verbose) for (const x of r.info) console.log(`  · [${x.code}] ${x.msg}`);
+    }
   }
   process.exit(errors ? 1 : 0);
+}
+
+// Parse through the same validator as the renderer, then check Hikari-specific assumptions.
+export function auditIki(dir, pack) {
+  const out = { errors: [], warnings: [], info: [], stats: {} };
+  const error = (code, msg) => out.errors.push({ code, msg });
+  try {
+    const m = loadIkiModel(readFileSync(join(dir, pack.modelPath), "utf8"));
+    out.stats = {
+      parameters: m.parameters.length, parts: m.parts.length, drawables: m.parts.length,
+      canvas: `${m.canvas.width}x${m.canvas.height}`, motions: Object.keys(m.motions ?? {}).length,
+      expressions: m.expressions?.length ?? 0, textureSizes: `${m.textures.length} atlases`,
+    };
+    const folds = checkFolds(m, {
+      expected: ({ id }, _pose, value) => {
+        // The folding mouth, blinks and gap-fill patches close to a line by design.
+        if (id === "mouth_inner" || id === "lip_upper") return value("ParamMouthOpenY") === 0;
+        if (/^(eye|lash_lower)_[LR]$/.test(id)) return value(`ParamEye${id.at(-1)}Open`) === 0;
+        return false;
+      },
+    });
+    out.info.push({ code: "iki.poses", msg: `Checked ${folds.poses} poses for mesh folds` });
+    for (const { target, kind, worst } of folds.offenders) {
+      // The joint patches deliberately disappear at rest (armpit_clap_*/armpit_wave_* patches from the
+      // clap/wave gestures included). Still flag actual inversions.
+      if ((target.id.startsWith("armpit_") || /^elbow_gap_[LR]$/.test(target.id)) && Math.abs(worst.ratio) < 1e-5) continue;
+      out.warnings.push({ code: "iki.fold", msg: `${target.id} ${kind} at ${worst.pose.name}` });
+    }
+    for (const { rig } of checkPhysics(m).offenders) {
+      out.warnings.push({ code: "iki.physics", msg: `Check response of ${rig.id}` });
+    }
+    const params = new Map(m.parameters.map(p => [p.id, p]));
+    for (const id of ["ParamMouthOpenY", "ParamEyeLOpen", "ParamEyeROpen", "ParamEyeBallX", "ParamEyeBallY", "ParamBreath"]) {
+      const p = params.get(id);
+      if (!p || p.min > 0 || p.max < 1) error("iki.range", `${id} must support 0…1`);
+    }
+    for (const [tag, name] of Object.entries(pack.expressionMap ?? {})) {
+      if (!m.expressions?.some(e => e.id === name)) error("iki.expression", `${tag} maps to missing expression ${name}`);
+    }
+    for (const [tag, { group, index }] of Object.entries(pack.motionMap ?? {})) {
+      if (pack.signatureMotions?.includes(group)) continue;
+      if (!m.motions?.[group]?.[index ?? 0]) error("iki.motion", `${tag} maps to missing motion ${group}`);
+    }
+    for (const part of m.parts) {
+      if (part.texture && !m.textures[part.texture.index]?.source) error("iki.texture", `${part.id} has no atlas`);
+    }
+  } catch (e) {
+    error("iki.load", e.message);
+  }
+  return out;
 }

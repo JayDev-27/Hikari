@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -22,10 +23,11 @@ from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from starlette.websockets import WebSocketState
 
-from . import first_run
+from . import first_run, profiles
 from .audio import STT_RATE, decode_pcm, resample
 from .config import Config
 from .engines import Engines, build
+from .local_answers import answer
 from .memory.extract import extract
 from .memory.store import MemoryStore
 from .mood import MoodEngine
@@ -34,8 +36,9 @@ from .proactive import POLL_S, Proactive, idle_seconds, instruction
 from .prompt import cache_window, system_prompt
 from .protocol import PAYLOADS, PROTOCOL_VERSION
 from .replay import Recording, ReplayTurn
-from .tools import Call, detect, installed_apps, label, open_app
+from .tools import Call, Detected, countdown_reply, detect, installed_apps, label, needs_app_lookup, open_app
 from .turns import TurnDetector, build_detector_factory
+from .voicelab import VoiceLab
 
 log = logging.getLogger("hikari.core")
 
@@ -67,6 +70,8 @@ class Client:
     role: str = "?"
     active_memory: bool = False
     displayed_memories: dict[str, int] = field(default_factory=dict)
+    # Only the next reply on this same desktop connection can complete a reminder.
+    pending_delay: tuple[str, float, str] | None = None
     audio: list[np.ndarray] = field(default_factory=list)
     audio_rate: int = 16000
     detector: TurnDetector | None = None  # always-listening turn-taking, created on the first open-mic chunk
@@ -117,6 +122,11 @@ class Hub:
     def __init__(self, cfg: Config, engines: Engines, recording: Recording | None = None) -> None:
         self.cfg = cfg
         self.engines = engines
+        self.ram = profiles.ram_bytes()
+        self.profile = profiles.choose(cfg.profile, self.ram)
+        profiles.apply(engines, self.profile)
+        self.last_use = time.monotonic()
+        self.unloaded = False
         self.recording = recording
         self.clients: dict[WebSocket, Client] = {}
         self.character = Character()
@@ -164,7 +174,8 @@ class Hub:
         self.heard_language: str | None = None  # language STT detected in the user's last turn
         # Long-term memory (memory/): exchanges wait in `memory_pending` (per character, with its display name) until
         # the conversation goes quiet, then one LLM pass turns them into memories (Hub.memory_when_idle).
-        self.memory = MemoryStore(cfg.memory_db) if cfg.memory else None
+        self.lab = VoiceLab(cfg.voice_db, engines.tts, self.publish_lab)
+        self.memory = MemoryStore(cfg.memory_db, cfg.embed_model) if cfg.memory else None
         self.memory_pending: dict[str, tuple[str, list[dict[str, str]]]] = {}
         self._memory_task: asyncio.Task | None = None
         self._detector_lock = asyncio.Lock()
@@ -224,6 +235,9 @@ class Hub:
         if model is not None:
             model.model_validate(payload)  # a bug here should fail loudly in tests, not reach the app
 
+    async def publish_lab(self, payload: dict):
+        await self.broadcast("voice_lab.event", payload, None, None)
+
     # ---------- receiving ----------
 
     async def handle(self, client: Client, raw: str) -> None:
@@ -244,6 +258,12 @@ class Hub:
         match type_:
             case "hello":
                 await self.on_hello(client, p)
+            case "settings.update":
+                if client.role == "ui":
+                    self.profile = profiles.choose(p.profile, self.ram)
+                    profiles.apply(self.engines, self.profile)
+                    self.cfg.language = p.language
+                    self.cfg.profile = p.profile
             case "character.select":
                 # A reply still being generated belongs to the old persona: don't let it play on the new avatar.
                 await self.cancel_turn(None, None, why="character switch", stop_audio=True)
@@ -276,16 +296,19 @@ class Hub:
             case "memory.query" | "memory.upsert" | "memory.delete":
                 await self.on_memory(client, type_, p, msg_id)
             case "voice_lab.event":
-                await self.send(
-                    client,
-                    "error",
-                    {
-                        "code": "voice_lab.not_implemented",
-                        "message": "Voice Lab isn't implemented in the core yet",
-                        "recoverable": True,
-                    },
-                    reply_to=msg_id,
-                )
+                if client.role != "ui":
+                    await self.send(
+                        client,
+                        "error",
+                        {"code": "voice_lab.ui_only", "message": "Use Voice Lab in Hikari.", "recoverable": True},
+                        reply_to=msg_id,
+                    )
+                    return
+
+                async def reply_lab(body):
+                    await self.send(client, "voice_lab.event", body, reply_to=msg_id)
+
+                await self.lab.handle(p.op, p.voiceId, p.data, reply_lab)
             case _:
                 log.debug("ignoring %s", type_)
 
@@ -337,10 +360,14 @@ class Hub:
         store, k = self.memory, self.cfg.memory_recall
 
         def recall(text: str) -> list[str]:
-            return [
-                m.text if m.kind != "self" else f"(about you) {m.text}"
-                for m in store.search(text, namespace=char_id, k=k)
-            ]
+            items = store.recall(text, namespace=char_id, k=k)
+            recap = re.search(r"\b(recap|last time|catch me up|pichli baar)\b|पिछली बार", text, re.I)
+            summary = store.digest(char_id) if recap and char_id.strip() and k else ""
+            notes = [summary] if summary else []
+            notes.extend(
+                m.text if m.kind != "self" else f"(about you) {m.text}" for m in items if m.text not in summary
+            )
+            return notes[:k]
 
         return recall
 
@@ -373,6 +400,7 @@ class Hub:
                 continue
             # No await since extract() returned, so no exchange arrived meanwhile (a new turn cancels this task).
             del self.memory_pending[char_id]
+            self.memory.consolidate(char_id)
         self.prime_llm()
 
     async def on_hello(self, client: Client, p) -> None:
@@ -385,7 +413,17 @@ class Hub:
             {
                 "role": "core",
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": ["stt", "llm", "tts", "tts.chunk.phonemes", "barge_in", "avatar.cues", "memory.active"],
+                "capabilities": [
+                    "stt",
+                    "llm",
+                    "tts",
+                    "tts.chunk.phonemes",
+                    "barge_in",
+                    "avatar.cues",
+                    "memory.active",
+                    "voice_lab",
+                    "settings.update",
+                ],
             },
         )
         if major(p.protocolVersion) != major(PROTOCOL_VERSION):
@@ -400,6 +438,23 @@ class Hub:
             )
             await client.ws.close(code=1002)
             return
+        if self.cfg.engines != "mock":
+            for capability, engine in (("stt", self.engines.stt), ("tts", self.lab.engine)):
+                if engine is None:
+                    continue
+                remote = getattr(engine, "remote", False)
+                missing = remote and not engine.key
+                await self.send(
+                    client,
+                    "provider.status",
+                    {
+                        "capability": capability,
+                        "provider": engine.name if remote else "local",
+                        "model": getattr(engine, "model", engine.name) if remote else engine.name,
+                        "status": "error" if missing else "active",
+                        **({"reason": "Add a key in Settings"} if missing else {}),
+                    },
+                )
         for status in getattr(self.engines.llm, "statuses", lambda: [])():
             await self.send(client, "provider.status", status)
 
@@ -543,6 +598,7 @@ class Hub:
         eos_ago_s: float = 0.0,
         own: bool = False,
         if_quiet: bool = False,
+        announcement: str | None = None,
     ) -> None:
         """eos_ago_s: how long ago the user actually stopped speaking (VAD hangover), so latency marks count it.
         own=True: a turn she starts herself (a timer ringing): its text is an instruction, never a tool request.
@@ -559,6 +615,8 @@ class Hub:
                 self._memory_task.cancel()  # rescheduled when this turn is remembered
             self.turn_vad_audio = None  # set again by on_open_mic for a joinable open-mic turn
             self.turn_capped = False
+            self.last_use = time.monotonic()
+            self.unloaded = False
             self.turn_no += 1
             turn_id = f"t{self.turn_no}-{uuid.uuid4().hex[:6]}"
             if not own:
@@ -584,12 +642,16 @@ class Hub:
                     context_budget=self.cfg.llm_num_ctx - self.cfg.llm_max_tokens,
                     llm_ready=self._prime_task,
                     recall=self._recall(char.id),
+                    reply_language=self.cfg.language,
                     mood=(self.mood, char.id),
-                    actions=None if own else (lambda text, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid)),
+                    actions=None
+                    if own
+                    else (lambda text, lang, rq=requester, tid=turn_id: self.tool_calls(text, rq, tid, lang)),
                     voice=char.voice_id,
                     default_language=char.default_language,
                     # her own turns follow the language the user last spoke ("unknown" = the character's default)
                     conversation_language=(self.heard_language or "unknown") if own else None,
+                    announcement=announcement,
                 )
                 turn.t0 -= eos_ago_s
                 coro = turn.run_text(text) if text is not None else turn.run_audio(samples, rate, reason)
@@ -609,14 +671,25 @@ class Hub:
         task.add_done_callback(self._tool_tasks.discard)
         return task
 
-    async def tool_calls(self, text: str, requester: Client | None, turn_id: str | None) -> list[str]:
+    async def tool_calls(self, text: str, requester: Client | None, turn_id: str | None, lang: str) -> Detected:
         """Tool calls in what the user said (tools.detect): ask the app, run what needs no asking, and return notes
         so her reply describes what's happening."""
         if self.recording is not None:
-            return []
-        apps = await asyncio.to_thread(installed_apps)
+            return Detected([], [])
+        subject = None
+        if requester and requester.role == "ui":
+            previous, requester.pending_delay = requester.pending_delay, None
+            if previous and previous[0] == self.character.id and time.monotonic() < previous[1]:
+                if duration := countdown_reply(text):
+                    subject = previous[2]
+                    text = duration
+        apps = await asyncio.to_thread(installed_apps) if needs_app_lookup(text) else {}
         found = detect(text, apps, timers=len(self._timers))
+        result = None
         for call in found.calls:
+            if subject and call.tool == "timer.set":
+                call.args["label"] = subject
+                call.summary += " · " + subject
             log.info("tool call %s: %s", call.call_id, call.summary)
             await self.broadcast(
                 "tool.request",
@@ -632,14 +705,19 @@ class Hub:
                 turn_id,
             )
             if call.tier == "read":
-                await self._run_tool(call, requester, turn_id)
+                result = await self._run_tool(call, requester, turn_id)
+                if result is None:
+                    found.notes = ["(The requested tool failed. Tell them it did not run.)"]
             else:
                 self._confirm_seq += 1
                 self._confirms[call.call_id] = _PendingConfirm(
                     seq=self._confirm_seq, deadline=time.monotonic() + self.CONFIRM_WAIT_S
                 )
                 self._spawn(self._after_confirm(call, requester, turn_id))
-        return found.notes
+        found.reply = answer(text, lang, found, result)
+        if found.asks_delay and requester and requester.role == "ui":
+            requester.pending_delay = self.character.id, time.monotonic() + 90, " ".join(text.split())[:100]
+        return found
 
     def on_tool_confirm(self, call_id: str, approved: bool) -> None:
         """The user answered a confirm dialog; "*" (the panic hotkey) refuses everything still waiting.
@@ -694,7 +772,7 @@ class Hub:
             return
         await self._run_tool(call, requester, turn_id)
 
-    async def _run_tool(self, call: Call, requester: Client | None, turn_id: str | None) -> None:
+    async def _run_tool(self, call: Call, requester: Client | None, turn_id: str | None) -> dict | None:
         try:
             match call.tool:
                 case "open_app":
@@ -716,8 +794,9 @@ class Hub:
             await self.broadcast(
                 "tool.result", {"callId": call.call_id, "ok": False, "error": str(e)[:300]}, requester, turn_id
             )
-            return
+            return None
         await self.broadcast("tool.result", {"callId": call.call_id, "ok": True, "result": result}, requester, turn_id)
+        return result
 
     async def _ring(self, call: Call, requester: Client | None) -> None:
         """A timer went off: she tells the user herself, in a turn of her own (after any reply in progress)."""
@@ -727,7 +806,12 @@ class Hub:
         while self.turn_task and not self.turn_task.done() and waited < self.RING_WAIT_S:
             await asyncio.sleep(0.5)
             waited += 0.5
-        about = f" to {call.args['label']}" if call.args.get("label") else ""
+        subject = call.args.get("label", "")
+        about = f" to {subject}" if subject else ""
+        lang = self.cfg.language if self.cfg.language != "auto" else self.heard_language
+        message = "समय पूरा हो गया।" if lang in {"hi", "hinglish"} else "Time’s up!"
+        if subject:
+            message += " " + subject
         log.info("timer %s rang", call.call_id)
         still_here = requester if requester in self.clients.values() else None
         await self.start_turn(
@@ -736,6 +820,7 @@ class Hub:
             text=f"(Your {label(call.args['seconds'])} timer{about} just went off: the time they asked for is up. "
             "Tell them now, in a sentence or two, in character.)",
             own=True,
+            announcement=message,
         )
 
     # ---------- speaking first (proactive.py) ----------
@@ -766,7 +851,8 @@ class Hub:
 
     def _system_prompt(self) -> str:
         c = self.character
-        return system_prompt(c.persona, c.display_name, c.default_language)
+        lang = c.default_language if self.cfg.language == "auto" else self.cfg.language
+        return system_prompt(c.persona, c.display_name, lang)
 
     def _window(self, char_id: str) -> list[dict[str, str]]:
         """The history to send for `char_id`'s next turn (append-only between jumps: prompt.cache_window)."""
@@ -905,14 +991,40 @@ class Hub:
 
     # ---------- lifecycle ----------
 
+    async def index_memory(self):
+        """Backfill while idle and pick up edits even if no conversation follows an edit."""
+        assert self.memory
+        while True:
+            active = self.turn_task and not self.turn_task.done()
+            if not active and not self.lab.jobs and time.monotonic() - self.last_use >= 15:
+                try:
+                    if await asyncio.to_thread(self.memory.index_pending):
+                        await asyncio.sleep(1)
+                        continue
+                except Exception:
+                    log.exception("Memory indexing failed. Lexical recall remains available.")
+            await asyncio.sleep(15)
+
+    async def release_idle(self):
+        while True:
+            await asyncio.sleep(15)
+            active = self.turn_task and not self.turn_task.done()
+            if active or self.playing() or self.lab.jobs:
+                self.last_use = time.monotonic()
+                self.unloaded = False
+            elif not self.unloaded and time.monotonic() - self.last_use >= profiles.PROFILES[self.profile].idle_seconds:
+                self.unloaded = True
+                await asyncio.to_thread(profiles.release, self.engines)
+
     async def warmup(self) -> None:
         """Load models in the background so the first turn is fast; connections work meanwhile."""
         t0 = time.monotonic()
         # First run: the speech engines download their weights during warmup; the Ollama model is pulled alongside.
-        await first_run.note_speech(self.cfg)
+        if self.profile != "lite":
+            await first_run.note_speech(self.cfg)
         llm_ready = asyncio.create_task(first_run.ensure_llm(self.cfg))
         speech_ok = True
-        for eng in (self.engines.stt, self.engines.tts):
+        for eng in () if self.profile == "lite" else (self.engines.stt, self.engines.tts):
             fn = getattr(eng, "warmup", None)
             if fn:
                 try:
@@ -922,6 +1034,8 @@ class Hub:
                     log.warning("%s warmup failed: %s", eng.name, e)
         first_run.speech_done(speech_ok)
         await llm_ready
+        if self.profile == "lite":
+            return
         llm_warm = getattr(self.engines.llm, "warmup", None)
         if llm_warm:
             await llm_warm()
@@ -936,7 +1050,15 @@ class Hub:
 
 
 # The desktop app's webview origins (Tauri on macOS, and `pnpm dev`'s Vite server).
-APP_ORIGINS = frozenset({"tauri://localhost", "http://tauri.localhost", "http://localhost:1420"})
+APP_ORIGINS = frozenset(
+    {
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "http://localhost:1420",
+        "http://127.0.0.1:1420",
+    }
+)
 
 
 def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True) -> FastAPI:
@@ -951,16 +1073,33 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
         log.info("engines: %s", engines.describe())
         task = asyncio.create_task(hub.warmup()) if warmup else None
         watchdog = asyncio.create_task(hub.open_mic_watchdog())
+        release = asyncio.create_task(hub.release_idle())
+        index = asyncio.create_task(hub.index_memory()) if hub.memory and hub.memory.embed else None
         if cfg.proactive and recording is None:
             hub._proactive_task = asyncio.create_task(hub.proactive_loop())
         yield
-        for t in (task, hub._prime_task, watchdog, hub._memory_task, hub._rest_task, hub._proactive_task):
+        for t in (
+            task,
+            index,
+            release,
+            hub._prime_task,
+            watchdog,
+            hub._memory_task,
+            hub._rest_task,
+            hub._proactive_task,
+        ):
             if t:
                 t.cancel()
         for t in list(hub._tool_tasks):
             if t:
                 t.cancel()
         await hub.cancel_turn(None, None, why="shutdown")
+        if close := getattr(engines.llm, "aclose", None):
+            await close()
+        await hub.lab.close()
+        for engine in (engines.stt, getattr(engines.tts, "inner", engines.tts)):
+            if close_speech := getattr(engine, "close", None):
+                close_speech()
         if hub.memory is not None:
             hub.memory.close()
 
@@ -976,11 +1115,17 @@ def create_app(cfg: Config, engines: Engines | None = None, warmup: bool = True)
             "ok": True,
             "protocolVersion": PROTOCOL_VERSION,
             "engines": engines.describe(),
+            "profile": hub.profile,
             "setup": first_run.STATUS,  # first-run downloads (first_run.py)
         }
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
+        # Only the packaged WebView and the local Vite project may drive desktop actions from a browser.
+        # Native clients (the console, bridges and tests) send no Origin header.
+        if "origin" in ws.headers and ws.headers["origin"] not in APP_ORIGINS:
+            await ws.close(code=1008)
+            return
         await ws.accept()
         client = Client(ws)
         hub.clients[ws] = client

@@ -156,7 +156,19 @@ def test_subprocess_failures_propagate(monkeypatch: pytest.MonkeyPatch, exc: Bas
         tts.synthesize("Fail here", "en")
 
 
+def test_say_aligns_available_phones_to_the_audible_region(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_say(monkeypatch, wav_rate=TTS_RATE)
+    tokens = ["h", "ə", "l", "oʊ"]
+    monkeypatch.setattr("hikari_core.engines.align.phones", lambda text: tokens)
+    speech = SayTTS(voice_en="Tara", voice_hi="Lekha").synthesize("Hello", "en")
+    assert speech.phoneme_source == "aligner"
+    assert [p["p"] for p in speech.phonemes] == tokens
+    assert speech.phonemes[-1]["end"] == 200
+    assert all(p["start"] < p["end"] for p in speech.phonemes)
+
+
 def test_phoneme_source_and_loudness_phonemes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hikari_core.engines.align.phones", lambda text: [])
     _stub_say(monkeypatch, wav_rate=TTS_RATE)
     tts = SayTTS(voice_en="Tara", voice_hi="Lekha")
 

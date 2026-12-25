@@ -8,11 +8,13 @@
     "neutral": "F01",
     "joy": "F02",
     "angry": "F03",
-    "surprised": "F04",
-    "sorrow": "F05",
-    "shy": "F06",
-    "fun": "F07",
-    "teasing": "F08"
+    "surprised": "F06",
+    "sorrow": "F04",
+    "shy": "F07",
+    "fun": "F05",
+    "teasing": "F08",
+    "thinking": "F01",
+    "sleepy": "F08"
   },
   "motionMap": {
     "idle": { "group": "Idle" },

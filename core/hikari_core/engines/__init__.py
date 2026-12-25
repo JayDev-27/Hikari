@@ -1,8 +1,7 @@
 """Speech and language engines behind small interfaces, so models can be swapped per profile.
 
 Voice models trained elsewhere (e.g. Kaggle GPU fine-tunes, Voice Lab adapters) plug in as another
-`TTS` implementation; engines that can't report phoneme timings fall back to loudness phonemes until
-the wav2vec2 aligner lands (M1).
+`TTS` implementation; engines without timestamps use the local phoneme aligner when available.
 """
 
 from __future__ import annotations
@@ -65,6 +64,10 @@ class Engines:
 
 def build_stt(cfg) -> STT | None:
     """`--stt hima` (default): Hima-ASR, ~0.1 s per utterance. `--stt whisper`: mlx-whisper, ~1.4 s, any language."""
+    if cfg.stt_provider != "local":
+        from .cloud_speech import CloudSTT
+
+        return CloudSTT(cfg.stt_provider, cfg.stt_model)
     order = ["hima", "whisper"] if cfg.stt == "hima" else ["whisper"]
     for name in order:
         try:
@@ -94,7 +97,11 @@ def build(cfg) -> Engines:  # cfg: Config (import cycle-free)
     stt = build_stt(cfg)
 
     tts: TTS = SayTTS(cfg.say_voice_en, cfg.say_voice_hi)
-    if cfg.engines == "auto":
+    if cfg.tts_provider != "local":
+        from .cloud_speech import CloudTTS
+
+        tts = CloudTTS(cfg.tts_provider, cfg.speech_model)
+    elif cfg.engines == "auto":
         try:
             from .espeak_path import ensure_short
 

@@ -25,6 +25,7 @@ class MessageType(
             "tool.request",
             "tool.confirm",
             "tool.result",
+            "settings.update",
             "memory.query",
             "memory.results",
             "memory.upsert",
@@ -55,6 +56,7 @@ class MessageType(
         "tool.request",
         "tool.confirm",
         "tool.result",
+        "settings.update",
         "memory.query",
         "memory.results",
         "memory.upsert",
@@ -146,6 +148,14 @@ class ToolResult(BaseModel):
     ok: bool
     result: Any | None = None
     error: str | None = None
+
+
+class SettingsUpdate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    profile: Literal["auto", "lite", "standard", "max"]
+    language: Literal["auto", "en", "hi", "hinglish"]
 
 
 class MemoryQuery(BaseModel):
@@ -303,7 +313,7 @@ class Envelope(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    v: Literal["0.2.0"] = Field(
+    v: Literal["0.3.0"] = Field(
         ..., description="protocolVersion of the sender, semver"
     )
     type: MessageType
@@ -368,7 +378,7 @@ class HikariProtocol(RootModel[Envelope]):
         title="HikariProtocol",
     )
 
-PROTOCOL_VERSION = "0.2.0"
+PROTOCOL_VERSION = "0.3.0"
 
 # Message type → payload model (schema `x-payloads`).
 PAYLOADS: dict[str, type[BaseModel]] = {
@@ -390,6 +400,7 @@ PAYLOADS: dict[str, type[BaseModel]] = {
     "tool.request": ToolRequest,
     "tool.confirm": ToolConfirm,
     "tool.result": ToolResult,
+    "settings.update": SettingsUpdate,
     "memory.query": MemoryQuery,
     "memory.results": MemoryResults,
     "memory.upsert": MemoryItem,

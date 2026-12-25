@@ -201,3 +201,4 @@
 @media (prefers-reduced-motion: reduce) {
   .ch *, .ch *::before, .ch *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
+.ch-agent { appearance: none; background: var(--ch-her); color: var(--ch-her-text); font: 600 14px var(--st-font); text-align: center; border: none; width: 26px; height: 26px; flex: none; border-radius: 50%; cursor: pointer; }

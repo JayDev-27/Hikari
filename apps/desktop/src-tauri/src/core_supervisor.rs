@@ -32,7 +32,11 @@ use crate::{secrets, settings_store};
 pub const PORT: u16 = 8765;
 const BACKOFF_S: [u64; 5] = [2, 5, 15, 30, 60];
 /// Cloud providers whose Keychain keys the core may use (ids as in Settings and `secrets.rs`).
-pub const KEY_PROVIDERS: [&str; 8] = [
+pub const KEY_PROVIDERS: [&str; 12] = [
+    "sarvam",
+    "cartesia",
+    "elevenlabs",
+    "nvidia",
     "groq",
     "cerebras",
     "openrouter",
@@ -119,7 +123,7 @@ pub fn find_uv(home: &Path, path_var: Option<&str>) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join("uv")).find(|p| p.is_file())
 }
 
-fn launch_for<R: Runtime>(app: &AppHandle<R>) -> Option<Launch> {
+pub(crate) fn launch_for<R: Runtime>(app: &AppHandle<R>) -> Option<Launch> {
     if let Ok(res) = app.path().resource_dir() {
         let bundled = res.join("hikari-core/bin/hikari-core");
         if bundled.is_file() {
@@ -155,6 +159,57 @@ pub fn core_env(
     key: impl Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    let providers = &settings["providers"];
+    let embed = match providers["embed"]["model"].as_str() {
+        Some("qwen3-embedding-0.6b") => "qwen3-embedding:0.6b",
+        _ => "embeddinggemma",
+    };
+    env.insert("HIKARI_EMBED_MODEL".into(), embed.into());
+    for kind in ["stt", "tts"] {
+        let choice = &providers[kind];
+        let provider = choice["provider"].as_str().unwrap_or("local");
+        let model = choice["model"].as_str().unwrap_or("auto");
+        // Older versions saved preview choices. They confer no permission to send audio or text.
+        let enabled = settings["speechAccess"][kind].as_str() == Some(provider);
+        let supported = matches!(
+            (kind, provider, model),
+            ("stt", "groq", "whisper-large-v3-turbo")
+                | ("stt", "openai", "gpt-transcribe")
+                | ("stt", "sarvam", "saaras-v4")
+                | ("stt", "elevenlabs", "scribe_v2")
+                | ("tts", "sarvam", "bulbul-v3" | "bulbul-v4-flash")
+                | ("tts", "gemini", "gemini-3.8-flash-tts")
+                | ("tts", "elevenlabs", "eleven_flash_v2_5")
+                | ("tts", "cartesia", "sonic-3.6")
+        );
+        let prefix = format!("HIKARI_{}", kind.to_ascii_uppercase());
+        if enabled && supported {
+            env.insert(format!("{prefix}_PROVIDER"), provider.into());
+            env.insert(format!("{prefix}_MODEL"), model.into());
+        } else {
+            env.insert(format!("{prefix}_PROVIDER"), "local".into());
+            match (kind, provider, model) {
+                ("stt", "local", "hima-asr-mlx-8bit") => {
+                    env.insert("HIKARI_STT".into(), "hima".into());
+                    env.insert(
+                        "HIKARI_STT_MODEL".into(),
+                        "Prahaladha/hima-asr-mlx-8bit".into(),
+                    );
+                }
+                ("stt", "local", "whisper-large-v3-turbo-4bit") => {
+                    env.insert("HIKARI_STT".into(), "whisper".into());
+                    env.insert(
+                        "HIKARI_STT_MODEL".into(),
+                        "mlx-community/whisper-large-v3-turbo-4bit".into(),
+                    );
+                }
+                ("tts", "local", "say") => {
+                    env.insert("HIKARI_ENGINES".into(), "say".into());
+                }
+                _ => {}
+            }
+        }
+    }
     let llm = &settings["providers"]["llm"];
     let provider = core_provider(llm["provider"].as_str().unwrap_or("local"));
     env.insert("HIKARI_LLM_PROVIDER".into(), provider.to_string());
@@ -164,6 +219,18 @@ pub fn core_env(
     {
         env.insert("HIKARI_LLM_MODEL".into(), model.to_string());
     }
+    if provider == "custom" {
+        let Some(url) = settings["customUrl"]
+            .as_str()
+            .filter(|url| secrets::valid_endpoint(url))
+        else {
+            return core_env(&Value::Null, key);
+        };
+        env.insert("HIKARI_LLM_BASE_URL".into(), url.to_owned());
+        if let Some(k) = key(&format!("custom:{url}")) {
+            env.insert("HIKARI_KEY_CUSTOM".into(), k);
+        }
+    }
     for p in KEY_PROVIDERS {
         if let Some(k) = key(p).filter(|k| !k.is_empty()) {
             env.insert(format!("HIKARI_KEY_{}", p.to_ascii_uppercase()), k);
@@ -172,17 +239,26 @@ pub fn core_env(
     env
 }
 
-fn current_env<R: Runtime>(app: &AppHandle<R>) -> BTreeMap<String, String> {
-    let settings = settings_store::path(app)
+fn saved_settings<R: Runtime>(app: &AppHandle<R>) -> Value {
+    settings_store::path(app)
         .map(|p| settings_store::load_from(&p))
-        .unwrap_or(Value::Null);
-    core_env(&settings, |p| secrets::read_key(p).ok().flatten())
+        .unwrap_or(Value::Null)
+}
+
+fn current_env(settings: &Value) -> BTreeMap<String, String> {
+    core_env(settings, |p| secrets::read_key(p).ok().flatten())
 }
 
 fn spawn<R: Runtime>(app: &AppHandle<R>, sup: &CoreSupervisor) -> Result<(), String> {
     let launch = launch_for(app)
         .ok_or("no core found (set HIKARI_CORE_DIR, or install uv and keep the repo checkout)")?;
-    let env = current_env(app);
+    let settings = saved_settings(app);
+    let env = current_env(&settings);
+    // Honour Light before warmup starts. Subsequent changes arrive live via settings.update.
+    let profile = settings["profile"]
+        .as_str()
+        .filter(|name| matches!(*name, "lite" | "standard" | "max"))
+        .unwrap_or("auto");
     let log_path = app
         .path()
         .app_log_dir()
@@ -204,6 +280,12 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, sup: &CoreSupervisor) -> Result<(), Str
     let child = Command::new(&launch.program)
         .args(&launch.args)
         .current_dir(&launch.cwd)
+        .env_remove("HIKARI_LLM_BASE_URL")
+        .env_remove("HIKARI_KEY_CUSTOM")
+        .env_remove("HIKARI_STT_MODEL")
+        .env_remove("HIKARI_TTS_MODEL")
+        .env_remove("HIKARI_STT")
+        .env("HIKARI_PROFILE", profile)
         .envs(&env)
         .env("PATH", path)
         // The core exits by itself if this process dies without stopping it (kill -9, crash): parent_watch.py.
@@ -235,7 +317,8 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
     let sup = app.state::<Arc<CoreSupervisor>>();
     let stale = {
         let started = sup.started_with.lock().unwrap();
-        sup.child.lock().unwrap().is_some() && started.as_ref() != Some(&current_env(app))
+        sup.child.lock().unwrap().is_some()
+            && started.as_ref() != Some(&current_env(&saved_settings(app)))
     };
     if stale {
         log::info!("core: settings or keys changed, restarting it");
@@ -323,6 +406,44 @@ mod tests {
         assert_eq!(env["HIKARI_LLM_MODEL"], "openai/gpt-oss-20b");
         assert_eq!(env["HIKARI_KEY_GROQ"], "gsk_secret");
         assert!(!env.contains_key("HIKARI_KEY_OPENAI"));
+    }
+
+    #[test]
+    fn only_send_custom_keys_to_their_own_endpoint() {
+        let mut s = json!({"providers":{"llm":{"provider":"custom","model":"some/model"}}, "customUrl":"https://a.test/v1"});
+        let lookup = |p: &str| (p == "custom:https://a.test/v1").then(|| "saved".to_owned());
+        let env = core_env(&s, lookup);
+        assert_eq!(env["HIKARI_KEY_CUSTOM"], "saved");
+        assert_eq!(env["HIKARI_LLM_BASE_URL"], "https://a.test/v1");
+        s["customUrl"] = json!("http://127.0.0.1:1234/v1");
+        assert!(!core_env(&s, lookup).contains_key("HIKARI_KEY_CUSTOM"));
+        for bad in [
+            "http://localhost.evil/api",
+            "https://a.test/?key=x",
+            "https://key@a.test/v1",
+        ] {
+            s["customUrl"] = json!(bad);
+            assert!(!core_env(&s, lookup).contains_key("HIKARI_LLM_BASE_URL"));
+        }
+        s["providers"]["llm"]["provider"] = json!("nvidia");
+        assert_eq!(
+            core_env(&s, |p| (p == "nvidia").then(|| "nim".to_string()))["HIKARI_KEY_NVIDIA"],
+            "nim"
+        );
+    }
+
+    #[test]
+    fn speech_requires_a_provider_specific_opt_in() {
+        let mut s = json!({"providers":{"stt":{"provider":"groq","model":"whisper-large-v3-turbo"},
+            "tts":{"provider":"local","model":"say"},"embed":{"model":"qwen3-embedding-0.6b"}}});
+        let env = core_env(&s, |_| None);
+        assert_eq!(env["HIKARI_STT_PROVIDER"], "local");
+        assert_eq!(env["HIKARI_EMBED_MODEL"], "qwen3-embedding:0.6b");
+        assert_eq!(env["HIKARI_ENGINES"], "say");
+        s["speechAccess"] = json!({"stt":"groq"});
+        assert_eq!(core_env(&s, |_| None)["HIKARI_STT_PROVIDER"], "groq");
+        s["providers"]["stt"] = json!({"provider":"openai","model":"gpt-transcribe"});
+        assert_eq!(core_env(&s, |_| None)["HIKARI_STT_PROVIDER"], "local");
     }
 
     #[test]

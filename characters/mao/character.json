@@ -7,12 +7,14 @@
   "expressionMap": {
     "neutral": "exp_01",
     "joy": "exp_02",
-    "fun": "exp_03",
-    "surprised": "exp_04",
+    "fun": "exp_04",
+    "surprised": "exp_07",
     "angry": "exp_05",
     "sorrow": "exp_06",
-    "shy": "exp_07",
-    "teasing": "exp_08"
+    "shy": "exp_06",
+    "teasing": "exp_02",
+    "thinking": "exp_01",
+    "sleepy": "exp_03"
   },
   "motionMap": {
     "idle": { "group": "Idle" },

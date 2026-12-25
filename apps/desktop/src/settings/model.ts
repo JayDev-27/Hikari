@@ -12,16 +12,21 @@ export type LanguageSetting = "auto" | "en" | "hi" | "hinglish";
 
 export interface ProviderChoice {
   provider: string;
-  /** Model id, or "auto" for a local provider: the core picks the size that fits the hardware profile. */
+  /** Model id, or "auto" for a local provider: use the default configured in the core. */
   model: string;
 }
 export interface HikariSettings {
   version: 1;
   profile: ProfileSetting;
+  speechAccess: { stt: string; tts: string };
   language: LanguageSetting;
   providers: Record<Capability, ProviderChoice>;
   /** Her profile picture (DP): a file profile_photo.rs copied into the config dir, or null for the pack's portrait. */
   profilePhoto: string | null;
+  customUrl: string;
+  customModel: string;
+  mcpUrl: string;
+  openCodeModel: string;
 }
 
 export interface ModelDef { id: string; name: string }
@@ -42,11 +47,13 @@ export interface CapabilityDef {
 
 export const PROVIDERS: Record<string, ProviderDef> = {
   local: { id: "local", name: "On this Mac", local: true },
+  nvidia: { id: "nvidia", name: "NVIDIA NIM", keyPrefixes: ["nvapi-"] },
+  custom: { id: "custom", name: "Custom API" },
   groq: { id: "groq", name: "Groq", keyPrefixes: ["gsk_"] },
   cerebras: { id: "cerebras", name: "Cerebras", keyPrefixes: ["csk-"] },
   gemini: { id: "gemini", name: "Google Gemini", keyPrefixes: ["AIza"] },
   openrouter: { id: "openrouter", name: "OpenRouter", keyPrefixes: ["sk-or-"] },
-  anthropic: { id: "anthropic", name: "Anthropic", keyPrefixes: ["sk-ant-"] },
+  anthropic: { id: "anthropic", name: "Claude", keyPrefixes: ["sk-ant-"] },
   openai: { id: "openai", name: "OpenAI", keyPrefixes: ["sk-"] },
   deepseek: { id: "deepseek", name: "DeepSeek", keyPrefixes: ["sk-"] },
   mistral: { id: "mistral", name: "Mistral" },
@@ -55,7 +62,7 @@ export const PROVIDERS: Record<string, ProviderDef> = {
   cartesia: { id: "cartesia", name: "Cartesia", keyPrefixes: ["sk_car_"] },
 };
 
-const AUTO: ModelDef = { id: "auto", name: "Automatic (fits profile)" };
+const AUTO: ModelDef = { id: "auto", name: "Local default" };
 
 export const CAPABILITIES: CapabilityDef[] = [
   {
@@ -64,14 +71,16 @@ export const CAPABILITIES: CapabilityDef[] = [
     subtitle: "Language model",
     providers: [
       { provider: "local", models: [AUTO, { id: "qwen3.5:2b-q4_K_M", name: "Qwen 3.5 2B" }, { id: "qwen3.5:4b-q4_K_M", name: "Qwen 3.5 4B" }, { id: "qwen3.5:9b-q4_K_M", name: "Qwen 3.5 9B" }, { id: "gemma4:e4b-it-qat", name: "Gemma 4 E4B" }, { id: "gemma4:12b-nvfp4", name: "Gemma 4 12B" }] },
+      { provider: "custom", models: [{ id: "local-model", name: "Custom model" }] },
+      { provider: "nvidia", models: [{ id: "meta/llama-3.3-70b-instruct", name: "Llama 3.3 70B" }] },
       { provider: "groq", models: [{ id: "qwen/qwen3.8-27b", name: "Qwen 3.8 27B" }, { id: "openai/gpt-oss-20b", name: "GPT-OSS 20B" }, { id: "llama-3.1-8b-instant", name: "Llama 3.1 8B Instant" }] },
       { provider: "cerebras", models: [{ id: "qwen-3.8-27b", name: "Qwen 3.8 27B" }] },
       { provider: "gemini", models: [{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite" }] },
-      { provider: "openrouter", models: [{ id: "openrouter/auto", name: "Auto router" }] },
+      { provider: "openrouter", models: [{ id: "openrouter/free", name: "Free models" }, { id: "openrouter/auto", name: "Auto router" }] },
       { provider: "anthropic", models: [{ id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }] },
       { provider: "openai", models: [{ id: "gpt-6-luna", name: "GPT-6 Luna" }] },
       { provider: "deepseek", models: [{ id: "deepseek-flash", name: "DeepSeek Flash" }] },
-      { provider: "mistral", models: [{ id: "mistral-small-4-0-26-03", name: "Mistral Small 4" }, { id: "ministral-3-8b-25-12", name: "Ministral 3 8B" }] },
+      { provider: "mistral", models: [{ id: "mistral-small-latest", name: "Mistral Small Latest" }, { id: "mistral-small-4-0-26-03", name: "Mistral Small 4" }, { id: "ministral-3-8b-25-12", name: "Ministral 3 8B" }] },
     ],
   },
   {
@@ -82,8 +91,8 @@ export const CAPABILITIES: CapabilityDef[] = [
       { provider: "local", models: [AUTO, { id: "hima-asr-mlx-4bit", name: "Hima ASR 4-bit" }, { id: "hima-asr-mlx-8bit", name: "Hima ASR 8-bit" }, { id: "whisper-large-v3-turbo-4bit", name: "Whisper Turbo 4-bit" }] },
       { provider: "groq", models: [{ id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo" }] },
       { provider: "sarvam", models: [{ id: "saaras-v4", name: "Saaras v4" }] },
-      { provider: "openai", models: [{ id: "gpt-live-transcribe", name: "GPT Live Transcribe" }] },
-      { provider: "elevenlabs", models: [{ id: "scribe_v3_live", name: "Scribe v3 Live" }] },
+      { provider: "openai", models: [{ id: "gpt-transcribe", name: "GPT Transcribe" }] },
+      { provider: "elevenlabs", models: [{ id: "scribe_v2", name: "Scribe v2" }] },
     ],
   },
   {
@@ -91,9 +100,9 @@ export const CAPABILITIES: CapabilityDef[] = [
     title: "Voice",
     subtitle: "Speech synthesis",
     providers: [
-      { provider: "local", models: [AUTO, { id: "hima-tts-nano-hi", name: "Hima TTS Nano" }, { id: "kokoro-82m", name: "Kokoro 82M" }, { id: "maya2-native-mlx-8bit", name: "Maya 2 8-bit" }] },
+      { provider: "local", models: [AUTO, { id: "kokoro-82m", name: "Kokoro 82M" }, { id: "say", name: "macOS system voice" }] },
       { provider: "sarvam", models: [{ id: "bulbul-v3", name: "Bulbul v3" }, { id: "bulbul-v4-flash", name: "Bulbul v4 Flash" }] },
-      { provider: "elevenlabs", models: [{ id: "eleven_flash_v2_5", name: "Flash v2.5" }, { id: "eleven_v4_turbo", name: "v4 Turbo" }] },
+      { provider: "elevenlabs", models: [{ id: "eleven_flash_v2_5", name: "Flash v2.5" }] },
       { provider: "cartesia", models: [{ id: "sonic-3.6", name: "Sonic 3.6" }] },
       { provider: "gemini", models: [{ id: "gemini-3.8-flash-tts", name: "Gemini 3.8 Flash TTS" }] },
     ],
@@ -126,14 +135,14 @@ export interface ProfileDef {
   minBytes: number;
   /** Rough resident budget of local models (LLM + speech + embedder) when everything runs on this Mac. */
   budgetBytes: number;
-  llm: string;
+  keepAlive: string;
   speech: string;
   summary: string;
 }
 export const PROFILES: ProfileDef[] = [
-  { id: "lite", name: "Light", ram: "8 GB", minBytes: 8 * GB, budgetBytes: 5 * GB, llm: "Qwen 3.5 4B", speech: "Hima ASR 4-bit · Hima TTS int8", summary: "Cloud first. Local models are the offline fallback, loaded only when needed." },
-  { id: "standard", name: "Balanced", ram: "16 GB", minBytes: 16 * GB, budgetBytes: 8 * GB, llm: "Gemma 4 E4B", speech: "Hima ASR 8-bit · Hima TTS", summary: "Local first, with the cloud for long or complex replies." },
-  { id: "max", name: "Max", ram: "32 GB+", minBytes: 32 * GB, budgetBytes: 13 * GB, llm: "Gemma 4 12B", speech: "Hima ASR 8-bit · Maya 2 voice", summary: "Everything local, the largest models kept loaded." },
+  { id: "lite", name: "Light", ram: "8 GB", minBytes: 8 * GB, budgetBytes: 5 * GB, keepAlive: "2 minutes", speech: "On-demand speech", summary: "Loads speech on demand and releases it after 90 seconds of inactivity." },
+  { id: "standard", name: "Balanced", ram: "16 GB", minBytes: 16 * GB, budgetBytes: 8 * GB, keepAlive: "10 minutes", speech: "Preloaded speech", summary: "Warms up local speech and releases it after ten quiet minutes." },
+  { id: "max", name: "Max", ram: "32 GB+", minBytes: 32 * GB, budgetBytes: 13 * GB, keepAlive: "30 minutes", speech: "Resident speech", summary: "Keeps speech loaded and caches up to 256 short phrases." },
 ];
 export const profileDef = (p: ProfileId) => PROFILES.find((d) => d.id === p)!;
 
@@ -158,6 +167,7 @@ export function profileFitWarning(p: ProfileId, totalBytes: number | undefined):
 export const DEFAULT_SETTINGS: HikariSettings = {
   version: 1,
   profile: "auto",
+  speechAccess: { stt: "", tts: "" },
   language: "auto",
   providers: {
     llm: { provider: "local", model: "auto" },
@@ -166,6 +176,10 @@ export const DEFAULT_SETTINGS: HikariSettings = {
     embed: { provider: "local", model: "embeddinggemma-300m" },
   },
   profilePhoto: null,
+  customUrl: "http://127.0.0.1:1234/v1",
+  customModel: "local-model",
+  mcpUrl: "",
+  openCodeModel: "opencode/deepseek-v4.1-flash-free",
 };
 
 /** Names profile_photo.rs writes (and the only ones it will read back). */
@@ -174,6 +188,22 @@ export const PROFILE_PHOTO_NAME = /^profile-photo-\d+\.(png|jpe?g|webp)$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T =>
   typeof v === "string" && (options as readonly string[]).includes(v) ? (v as T) : fallback;
+
+export function endpoint(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 512 || /[\\?#@\s]/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return null;
+    return url.href.replace(/\/+$/, "");
+  } catch { return null; }
+}
+
+export const validModel = (v: unknown): v is string =>
+  typeof v === "string" && v !== "auto" && /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+#-]{0,199}$/.test(v);
+export const freeModel = (v: unknown): v is string => validModel(v) && /^opencode\/[a-zA-Z0-9._-]+-free$/.test(v);
+export const keyAccount = (s: HikariSettings, provider: string) =>
+  provider === "custom" ? `custom:${s.customUrl}` : provider;
 
 /** Anything read from disk → a complete, valid settings object (unknown providers or models fall back to defaults). */
 export function normalizeSettings(raw: unknown): HikariSettings {
@@ -184,25 +214,34 @@ export function normalizeSettings(raw: unknown): HikariSettings {
     const saved = isObj(rp[def.id]) ? (rp[def.id] as Record<string, unknown>) : {};
     const provider = def.providers.some((p) => p.provider === saved.provider) ? (saved.provider as string) : DEFAULT_SETTINGS.providers[def.id].provider;
     const models = modelsFor(def.id, provider);
-    const model = models.some((m) => m.id === saved.model) ? (saved.model as string) : (models[0]?.id ?? "auto");
+    const model = (def.id === "llm" && provider === saved.provider && validModel(saved.model)) || models.some((m) => m.id === saved.model) ? (saved.model as string) : (models[0]?.id ?? "auto");
     providers[def.id] = { provider, model };
   }
   return {
     version: 1,
+    speechAccess: {
+      stt: isObj(r.speechAccess) && r.speechAccess.stt === providers.stt.provider ? providers.stt.provider : "",
+      tts: isObj(r.speechAccess) && r.speechAccess.tts === providers.tts.provider ? providers.tts.provider : "",
+    },
     profile: oneOf(r.profile, ["auto", "lite", "standard", "max"] as const, "auto"),
     language: oneOf(r.language, ["auto", "en", "hi", "hinglish"] as const, "auto"),
     providers,
+    customUrl: endpoint(r.customUrl) ?? DEFAULT_SETTINGS.customUrl,
+    customModel: providers.llm.provider === "custom" ? providers.llm.model : validModel(r.customModel) ? r.customModel : DEFAULT_SETTINGS.customModel,
+    mcpUrl: endpoint(r.mcpUrl) ?? "",
+    openCodeModel: freeModel(r.openCodeModel) ? r.openCodeModel : DEFAULT_SETTINGS.openCodeModel,
     profilePhoto: typeof r.profilePhoto === "string" && PROFILE_PHOTO_NAME.test(r.profilePhoto) ? r.profilePhoto : null,
   };
 }
 
 /** Switch a capability to another provider, with that provider's first (default) model. */
 export function withProvider(s: HikariSettings, c: Capability, provider: string): HikariSettings {
-  const model = modelsFor(c, provider)[0]?.id ?? "auto";
-  return { ...s, providers: { ...s.providers, [c]: { provider, model } } };
+  const model = provider === "custom" ? s.customModel : modelsFor(c, provider)[0]?.id ?? "auto";
+  const speechAccess = c === "stt" || c === "tts" ? { ...s.speechAccess, [c]: "" } : s.speechAccess;
+  return { ...s, speechAccess, providers: { ...s.providers, [c]: { provider, model } } };
 }
 export function withModel(s: HikariSettings, c: Capability, model: string): HikariSettings {
-  return { ...s, providers: { ...s.providers, [c]: { ...s.providers[c], model } } };
+  return { ...s, ...(s.providers[c].provider === "custom" ? { customModel: model } : {}), providers: { ...s.providers, [c]: { ...s.providers[c], model } } };
 }
 
 /** Cloud providers the current choices need keys for, in capability order, without repeats. */
@@ -253,7 +292,10 @@ export function statusBadge(status: ProviderStatus["status"] | undefined, coreCo
 /** Latest status per capability and provider (key `${capability}:${provider}`). */
 export type StatusTable = Record<string, ProviderStatus>;
 export const statusKey = (c: Capability, provider: string) => `${c}:${provider}`;
-export const recordStatus = (t: StatusTable, s: ProviderStatus): StatusTable => ({ ...t, [statusKey(s.capability, s.provider)]: s });
+export const recordStatus = (t: StatusTable, status: ProviderStatus): StatusTable => {
+  const s = status.provider === "ollama" ? { ...status, provider: "local" } : status;
+  return { ...t, [statusKey(s.capability, s.provider)]: s };
+};
 
 export interface CapabilitySummary {
   /** Status of the provider the user chose. */

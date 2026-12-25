@@ -368,3 +368,41 @@ def test_pending_extraction_skips_deleted_or_replaced_target(store, replace):
     exchanges = [{"role": "user", "content": "I moved to Pune from Delhi"}]
     assert asyncio.run(extract(Delayed(), store, "mao", "Mao", exchanges)) == []
     assert [m.text for m in store.query(namespace="mao")[0]] == (["Replacement"] if replace else [])
+
+
+def test_personal_core_and_digest_follow_edits_and_deletion(store):
+    a = store.add("a", "fact", "I prefer mangoes", importance=1)
+    store.add("a", "fact", "I prefer mangoes")
+    b = store.add("a", "episode", "We baked bread.")
+    store.add("b", "self", "Another character")
+    assert store.consolidate("a") == "We baked bread."
+    assert store.query(namespace="a")[1] == 2
+    assert [x.id for x in store.recall("weather", "a", 5)] == [a.id]
+    store.delete([a.id, b.id])
+    assert not store.recall("mangoes", "a", 5) and not store.digest("a")
+
+
+def test_real_sqlite_vec_with_stub_encoder(tmp_path, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    import numpy as np
+
+    from hikari_core.memory.semantic import LocalEmbeddings
+
+    def encode(self, texts, query=False):
+        return [np.array([0, 1] if "cat" in t else [1, 0], dtype="<f4").tobytes() for t in texts]
+
+    monkeypatch.setattr(LocalEmbeddings, "encode", encode)
+    store = MemoryStore(tmp_path / "test.db", "embeddinggemma")
+    if not store.embed:
+        pytest.skip("SQLite extension loading unavailable")
+    a = store.add("a", "fact", "masala chai")
+    store.add("a", "fact", "pet cat")
+    store.add("b", "fact", "coffee")
+    assert store.index_pending() == 3
+    assert [x.id for x in store.recall("beverage", "a", 3)] == [a.id]
+    store.upsert({**a.to_item(), "text": "another cat"})
+    assert not store.recall("beverage", "a", 3)
+    assert store.index_pending() == 1
+    store.delete([a.id])
+    assert store._db.execute("SELECT count(*) FROM memory_vectors").fetchone()[0] == 2
+    store.close()

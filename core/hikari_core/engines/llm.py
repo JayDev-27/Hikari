@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -26,18 +27,54 @@ class LLMError(RuntimeError):
         self.retry_after = retry_after
 
 
-def _http_error(name: str, r: httpx.Response, body: bytes) -> LLMError:
+def _http_error(name: str, r: httpx.Response, body: bytes, key: str | None = None) -> LLMError:
     try:
         retry = float(r.headers.get("retry-after", ""))
     except ValueError:
         retry = None
-    detail = body.decode(errors="replace")[:300]
+    detail = body.decode(errors="replace")
+    if key:
+        detail = detail.replace(key, "[redacted]")
+    detail = detail[:300]
     return LLMError(f"{name} {r.status_code}: {detail}", status=r.status_code, retry_after=retry)
 
 
-class OllamaLLM:
+async def _finish_response(lines: AsyncIterator[str]) -> None:
+    # HTTPX can reuse the socket only after reading the HTTP message boundary, which follows
+    # the provider's final JSON or [DONE] marker. Never wait on a lingering SSE stream.
+    try:
+        async with asyncio.timeout(0.05):
+            async for line in lines:
+                if line.strip():
+                    break
+    except (TimeoutError, httpx.HTTPError):
+        pass  # The provider already finished the reply.
+
+
+class _PooledLLM:
+    """Reuse TCP/TLS sessions across turns, including memory extraction and cache priming."""
+
+    _client: httpx.AsyncClient | None = None
+
+    @property
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=httpx.Timeout(60.0, connect=3.0 if self.name == "ollama" else 5.0),
+                limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=45),
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client:
+            await self._client.aclose()
+            self._client = None
+
+
+class OllamaLLM(_PooledLLM):
     def __init__(self, base_url: str, model: str, temperature: float, max_tokens: int, num_ctx: int = 8192) -> None:
         self.name = "ollama"
+        self.keep_alive = "30m"
         # A trailing assistant message is continued, not answered (the router finishes a cut-off reply this way).
         self.continues_prefill = True
         self.base_url = base_url.rstrip("/")
@@ -53,38 +90,39 @@ class OllamaLLM:
             "stream": True,
             "think": False,
             "options": self.options,
-            "keep_alive": "30m",
+            "keep_alive": self.keep_alive,
         }
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=3.0)) as client:
-                async with client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
-                    if r.status_code == 404:
-                        from ..first_run import STATUS, ollama_hint
+            async with self.client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
+                if r.status_code == 404:
+                    from ..first_run import STATUS, ollama_hint
 
-                        state = STATUS["ollama"].get("state")
-                        raise LLMError(ollama_hint("pulling" if state == "pulling" else "missing", self.model))
-                    if r.status_code != 200:
-                        raise _http_error("ollama", r, await r.aread())
-                    async for line in r.aiter_lines():
-                        if not line.strip():
-                            continue
-                        msg = json.loads(line)
-                        if msg.get("error"):
-                            raise LLMError(f"ollama: {msg['error']}")
-                        delta = (msg.get("message") or {}).get("content") or ""
-                        if delta:
-                            yield delta
-                        if msg.get("done"):
-                            ns = 1e6
-                            log.debug(
-                                "ollama: load %.0f ms, prompt %d tok in %.0f ms, %d tok at %.1f tok/s",
-                                msg.get("load_duration", 0) / ns,
-                                msg.get("prompt_eval_count", 0),
-                                msg.get("prompt_eval_duration", 0) / ns,
-                                msg.get("eval_count", 0),
-                                msg.get("eval_count", 0) / max(msg.get("eval_duration", 1) / 1e9, 1e-9),
-                            )
-                            return
+                    state = STATUS["ollama"].get("state")
+                    raise LLMError(ollama_hint("pulling" if state == "pulling" else "missing", self.model))
+                if r.status_code != 200:
+                    raise _http_error("ollama", r, await r.aread())
+                lines = r.aiter_lines()
+                async for line in lines:
+                    if not line.strip():
+                        continue
+                    msg = json.loads(line)
+                    if msg.get("error"):
+                        raise LLMError(f"ollama: {msg['error']}")
+                    delta = (msg.get("message") or {}).get("content") or ""
+                    if delta:
+                        yield delta
+                    if msg.get("done"):
+                        ns = 1e6
+                        log.debug(
+                            "ollama: load %.0f ms, prompt %d tok in %.0f ms, %d tok at %.1f tok/s",
+                            msg.get("load_duration", 0) / ns,
+                            msg.get("prompt_eval_count", 0),
+                            msg.get("prompt_eval_duration", 0) / ns,
+                            msg.get("eval_count", 0),
+                            msg.get("eval_count", 0) / max(msg.get("eval_duration", 1) / 1e9, 1e-9),
+                        )
+                        await _finish_response(lines)
+                        return
             # Ollama always ends with a `done` line; without one the connection was cut mid-reply.
             raise LLMError("ollama: the reply stream ended early")
         except httpx.ConnectError as e:
@@ -96,11 +134,12 @@ class OllamaLLM:
     async def warmup(self) -> None:
         """Load the model into memory so the first reply isn't slowed by a cold start."""
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                await self._use_installed(client)
-                await client.post(
-                    f"{self.base_url}/api/generate", json={"model": self.model, "prompt": "", "keep_alive": "30m"}
-                )
+            await self._use_installed(self.client)
+            await self.client.post(
+                f"{self.base_url}/api/generate",
+                json={"model": self.model, "prompt": "", "keep_alive": self.keep_alive},
+                timeout=120,
+            )
         except httpx.HTTPError as e:
             log.warning("ollama warmup failed: %s", e)
 
@@ -130,19 +169,17 @@ class OllamaLLM:
             "model": self.model,
             "stream": False,
             "think": False,
-            "keep_alive": "30m",
+            "keep_alive": self.keep_alive,
             "messages": [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": "hi"}],
             "options": {**self.options, "num_predict": 1},
         }
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                await self._use_installed(client)
-                await client.post(f"{self.base_url}/api/chat", json=body)
+            await self.client.post(f"{self.base_url}/api/chat", json=body, timeout=120)
         except httpx.HTTPError as e:
             log.debug("ollama prime failed: %s", e)
 
 
-class OpenAICompatLLM:
+class OpenAICompatLLM(_PooledLLM):
     def __init__(
         self, name: str, base_url: str, model: str, key: str | None, temperature: float, max_tokens: int
     ) -> None:
@@ -163,27 +200,30 @@ class OpenAICompatLLM:
             "max_tokens": self.max_tokens,
         }
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
-                async with client.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=headers) as r:
-                    if r.status_code != 200:
-                        raise _http_error(self.name, r, await r.aread())
-                    finished = False
-                    async for line in r.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if data == "[DONE]":
-                            return
-                        chunk = json.loads(data)
-                        for choice in chunk.get("choices") or []:
-                            delta = (choice.get("delta") or {}).get("content") or ""
-                            if delta:
-                                yield delta
-                            finished = finished or bool(choice.get("finish_reason"))
-                    # A stream cut off without `[DONE]` or a finish reason would otherwise look like a short reply:
-                    # she'd stop mid-sentence instead of the router letting another provider finish it.
-                    if not finished:
-                        raise LLMError(f"{self.name}: the reply stream ended early")
+            async with self.client.stream("POST", f"{self.base_url}/chat/completions", json=body, headers=headers) as r:
+                if r.status_code != 200:
+                    raise _http_error(self.name, r, await r.aread(), self.key)
+                finished = False
+                lines = r.aiter_lines()
+                async for line in lines:
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        await _finish_response(lines)
+                        return
+                    chunk = json.loads(data)
+                    if chunk.get("error"):
+                        raise LLMError(f"{self.name}: stream returned an error")
+                    for choice in chunk.get("choices") or []:
+                        delta = (choice.get("delta") or {}).get("content") or ""
+                        if delta:
+                            yield delta
+                        finished = finished or bool(choice.get("finish_reason"))
+                # A stream cut off without `[DONE]` or a finish reason would otherwise look like a short reply:
+                # she'd stop mid-sentence instead of the router letting another provider finish it.
+                if not finished:
+                    raise LLMError(f"{self.name}: the reply stream ended early")
         except httpx.ConnectError as e:
             raise LLMError(f"can't reach {self.name} at {self.base_url} ({e})") from e
 

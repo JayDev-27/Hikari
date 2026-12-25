@@ -5,7 +5,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { auditModel, auditPack } from "./audit.mjs";
+import { GESTURES } from "../../src/avatar/iki/gestures";
+import { auditIki, auditModel, auditPack } from "./audit.mjs";
 import { coreAvailable } from "./core.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../public/characters");
@@ -29,3 +30,25 @@ describe.skipIf(!coreAvailable() || packs.length === 0)("Live2D pack audit", () 
     expect(r.errors.map((e) => `[${e.code}] ${e.msg}`)).toEqual([]);
   }, 30_000);
 });
+
+
+const source = join(dirname(fileURLToPath(import.meta.url)), "../../../../characters");
+for (const id of readdirSync(source)) {
+  const dir = join(source, id);
+  if (!existsSync(join(dir, "character.json"))) continue;
+  const pack = JSON.parse(readFileSync(join(dir, "character.json"), "utf8"));
+  if (pack.renderer !== "iki" || !pack.modelPath) continue;
+  const manifest = join(dir, "source/character.live2d.json");
+  it.skipIf(!coreAvailable())(`${id} has a complete alternate Cubism rig`, async () => {
+    const alternate = JSON.parse(readFileSync(manifest, "utf8"));
+    expect(alternate.id).toBe(id);
+    const report = await auditModel(join(dir, alternate.modelPath));
+    const errors = auditPack(dir, report, alternate).filter(x => x.level === "error");
+    expect([...report.errors, ...errors]).toEqual([]);
+  }, 30_000);
+  it(`${id} loads with valid face, motion and texture bindings`, () => {
+    const report = auditIki(dir, pack);
+    expect([...report.errors, ...report.warnings]).toEqual([]);
+    for (const name of pack.signatureMotions ?? []) expect(GESTURES[name], name).toBeDefined();
+  }, 30_000);
+}

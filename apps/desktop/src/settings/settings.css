@@ -414,3 +414,23 @@
   overflow: hidden;
 }
 .se-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.se-connections { display: grid; gap: 7px; padding: 12px 0; }
+.se-connections label { font-weight: 550; }
+.se-connections label:not(:first-child) { margin-top: 7px; }
+.se-connections button { justify-self: end; margin-top: 4px; }
+.se-connections pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; margin: 0; font-size: 12px; }
+.se-connections input { min-width: 0; }
+.se-sheet .se-field-msg + .se-input { margin-top: 10px; }
+
+@media (max-width: 705px) {
+  .se-prov { grid-template-areas: "title title" "pickers pickers" "foot foot"; }
+  .se-prov-pickers { justify-content: flex-start; }
+  .se-prov-pickers .se-select:last-child { min-width: 0; }
+  .se-prov-pickers .se-select:last-child select { max-width: 100%; }
+}
+.se-discovery { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 5px 0; }
+.se-discovery .se-select, .se-discovery select { max-width: 100%; }
+.se-discovery .se-hint { text-align: left; }
+.se-discovery button { margin: 0; }
+.se-speech-access { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; }

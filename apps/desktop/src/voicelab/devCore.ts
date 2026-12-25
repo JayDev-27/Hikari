@@ -15,6 +15,7 @@ interface FakeVoice {
   speakerName?: string;
   language?: string;
   status: "consent" | "recording" | "training" | "ready" | "failed";
+  selected?: boolean;
   consentOk: boolean;
   clips: Set<string>;
   progress?: number;
@@ -65,7 +66,7 @@ export class FakeVoiceLabCore {
   }
 
   private voice(v: FakeVoice) {
-    return { id: v.id, name: v.name, owner: v.owner, speakerName: v.speakerName, language: v.language, status: v.status, consentOk: v.consentOk, clips: v.clips.size, minClips: this.minClips, targetClips: SCRIPT.length, minutes: v.clips.size * 0.08, progress: v.progress };
+    return { id: v.id, selected: v.selected, name: v.name, owner: v.owner, speakerName: v.speakerName, language: v.language, status: v.status, consentOk: v.consentOk, clips: v.clips.size, minClips: this.minClips, targetClips: SCRIPT.length, minutes: v.clips.size * 0.08, progress: v.progress };
   }
 
   private ev(op: string, voiceId: string | undefined, data: unknown): Reply {
@@ -85,6 +86,9 @@ export class FakeVoiceLabCore {
         this.voices.set(voiceId, nv);
         return [this.ev("voice.updated", voiceId, { voice: this.voice(nv) })];
       }
+      case "voice.select":
+        for (const x of this.voices.values()) x.selected = x === v && d.selected === true;
+        return [this.ev("voices.list", undefined, { voices: [...this.voices.values()].map((x) => this.voice(x)) })];
       case "voice.delete":
         this.voices.delete(voiceId);
         return [this.ev("voice.deleted", voiceId, {})];

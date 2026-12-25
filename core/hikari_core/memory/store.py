@@ -5,13 +5,14 @@
   (romanised Hinglish spelled many ways, "chai"/"chaai", and typos). Search fuses both with reciprocal-rank fusion
   (k=60, trigram weighted 0.5), then weights by importance and recency, as the research design picks.
 - Replaced facts are kept with `valid_to` set ("you used to…"), hidden from search and listing.
-- Vectors (sqlite-vec + EmbeddingGemma) are not here yet: lexical search covers the same words the user says.
+- Local EmbeddingGemma or Qwen vectors add semantic matches when the model and sqlite-vec are installed.
 
 Timestamps are milliseconds since the epoch.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import threading
@@ -43,6 +44,13 @@ CREATE TABLE IF NOT EXISTS memories(
   last_accessed INTEGER,
   access_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS memory_vectors(id TEXT PRIMARY KEY,model TEXT NOT NULL,vec BLOB NOT NULL);
+CREATE TRIGGER IF NOT EXISTS vectors_delete AFTER DELETE ON memories BEGIN
+  DELETE FROM memory_vectors WHERE id=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS vectors_edit AFTER UPDATE OF text,namespace,valid_to ON memories BEGIN
+  DELETE FROM memory_vectors WHERE id=old.id;
+END;
 CREATE INDEX IF NOT EXISTS memories_ns ON memories(namespace, valid_to, updated_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
   text, content='memories', content_rowid='rowid',
@@ -129,7 +137,7 @@ def _fts_query(text: str, min_len: int = 1) -> str | None:
 
 
 class MemoryStore:
-    def __init__(self, path: str | Path = ":memory:") -> None:
+    def __init__(self, path: str | Path = ":memory:", embed_model: str | None = None) -> None:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.path = str(path)
@@ -140,9 +148,118 @@ class MemoryStore:
             self._db.executescript(_SCHEMA)
             self._db.execute("PRAGMA journal_mode=WAL")
 
+        self.embed = None
+        self._closed = False
+        if embed_model:
+            self._enable_vectors(embed_model)
+
+    def _enable_vectors(self, model: str) -> None:
+        """Load only the bundled sqlite-vec library, with extension loading disabled afterwards."""
+        try:
+            import sqlite_vec
+
+            from .semantic import LocalEmbeddings
+
+            self._db.enable_load_extension(True)
+            try:
+                sqlite_vec.load(self._db)
+            finally:
+                self._db.enable_load_extension(False)
+            self.embed = LocalEmbeddings(model)
+        except (ImportError, AttributeError, OSError, sqlite3.Error, ValueError):
+            logging.getLogger(__name__).warning("Local embeddings unavailable, using lexical recall")
+
+    def index_pending(self, limit=32) -> int:
+        """Embed a bounded batch outside the DB lock. Recheck text before inserting after an edit or deletion."""
+        if not self.embed:
+            return 0
+        with self._lock:
+            if self._closed:
+                return 0
+            rows = self._db.execute(
+                "SELECT m.id,m.text FROM memories m LEFT JOIN memory_vectors v ON m.id=v.id AND v.model=? "
+                "WHERE v.id IS NULL AND m.valid_to IS NULL ORDER BY m.updated_at DESC LIMIT ?",
+                (self.embed.model, limit),
+            ).fetchall()
+        vectors = self.embed.encode([r["text"] for r in rows])
+        if not vectors:
+            return 0
+        with self._lock:
+            if self._closed:
+                return 0
+            with self._db:
+                result = self._db.executemany(
+                    "INSERT OR REPLACE INTO memory_vectors SELECT id, ?, ? FROM memories "
+                    "WHERE id=? AND text=? AND valid_to IS NULL",
+                    [(self.embed.model, v, r["id"], r["text"]) for r, v in zip(rows, vectors, strict=True)],
+                )
+                return result.rowcount
+
+    def recall(self, text: str, namespace: str, k: int) -> list[Memory]:
+        """Blend lexical and semantic matches. Reserve room for at most two enduring core facts."""
+        if not namespace.strip() or k <= 0:
+            return []
+        vector = None
+        if self.embed:
+            with self._lock:
+                exists = self._db.execute(
+                    "SELECT 1 FROM memory_vectors v JOIN memories m ON m.id=v.id WHERE m.namespace=? "
+                    "AND v.model=? AND m.valid_to IS NULL LIMIT 1",
+                    (namespace, self.embed.model),
+                ).fetchone()
+            if exists and (encoded := self.embed.encode([text], query=True)):
+                vector = encoded[0]
+        matches = self.search(text, namespace=namespace, k=k, vector=vector)
+        with self._lock:
+            core = self._db.execute(
+                f"SELECT {_COLS} FROM memories WHERE namespace=? AND valid_to IS NULL "
+                "AND (kind='self' OR (kind='fact' AND importance>=0.9)) "
+                "ORDER BY importance DESC,updated_at DESC LIMIT 2",
+                (namespace,),
+            ).fetchall()
+        ranked = [*matches[:1], *(self._row(r) for r in core), *matches[1:]]
+        return list({m.id: m for m in ranked}.values())[:k]
+
+    def consolidate(self, namespace: str) -> str:
+        """Merge exact repeats within one kind, then build an extractive digest from the live rows.
+
+        Never persist a second copy of the digest. Editing or forgetting a source changes it immediately.
+        """
+        if not namespace.strip():
+            return ""
+        with self._lock, self._db:
+            rows = self._db.execute(
+                "SELECT id,kind,text FROM memories WHERE namespace=? AND valid_to IS NULL "
+                "ORDER BY coalesce(importance,0.5) DESC,updated_at DESC LIMIT 200",
+                (namespace,),
+            ).fetchall()
+            kept = {}
+            for row in rows:
+                key = (row["kind"], " ".join(row["text"].split()))
+                if key in kept:
+                    self._db.execute(
+                        "UPDATE memories SET superseded_by=?,valid_to=? WHERE id=?", (kept[key], now_ms(), row["id"])
+                    )
+                else:
+                    kept[key] = row["id"]
+        return self.digest(namespace)
+
+    def digest(self, namespace: str) -> str:
+        """A short character-specific summary. Old, rarely used episodes naturally lose priority."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT text FROM memories WHERE namespace=? AND valid_to IS NULL AND kind IN ('episode','summary') "
+                "ORDER BY (coalesce(last_accessed,updated_at)+coalesce(importance,0.5)*?) DESC LIMIT 3",
+                (namespace, HALF_LIFE_DAYS * 86_400_000),
+            ).fetchall()
+        return " · ".join(r["text"][:160] for r in rows)
+
     def close(self) -> None:
         with self._lock:
+            self._closed = True
             self._db.close()
+        if self.embed:
+            self.embed.close()
 
     # ---------- protocol operations ----------
 
@@ -255,7 +372,13 @@ class MemoryStore:
         return new
 
     def search(
-        self, text: str, namespace: str | None = None, kind: str | None = None, k: int = 8, touch: bool = True
+        self,
+        text: str,
+        namespace: str | None = None,
+        kind: str | None = None,
+        k: int = 8,
+        touch: bool = True,
+        vector: bytes | None = None,
     ) -> list[Memory]:
         """Best current memories for `text`: RRF over word and trigram matches × importance × recency."""
         words, tri = _fts_query(text), _fts_query(text, min_len=3)
@@ -274,6 +397,17 @@ class MemoryStore:
                 ).fetchall()
                 for rank, row in enumerate(rows):
                     ranks[row[0]] = ranks.get(row[0], 0.0) + weight / (RRF_K + rank + 1)
+            if vector and self.embed:
+                nearest = self._db.execute(
+                    f"SELECT m.rowid,vec_distance_cosine(v.vec,?) AS dist FROM memories m "
+                    f"JOIN memory_vectors v ON m.id=v.id WHERE {where} AND v.model=? AND length(v.vec)=? "
+                    "ORDER BY dist LIMIT 12",
+                    [vector, *args, self.embed.model, len(vector)],
+                ).fetchall()
+                for rank, row in enumerate(nearest):
+                    similarity = 1 - row["dist"]
+                    if similarity >= 0.45:
+                        ranks[row[0]] = ranks.get(row[0], 0.0) + 1.4 * similarity / (RRF_K + rank + 1)
             if not ranks:
                 return []
             rows = self._db.execute(

@@ -423,7 +423,7 @@ export const GESTURES: Record<string, Gesture> = {
 };
 
 /** Life when nothing else plays: relaxed arms that sway a little with breath and weight, talking emphasis. */
-export function idlePose(t: number, legShift: number, speaking: boolean, speakEnergy: number): Pose {
+export function idlePose(t: number, legShift: number, speaking: boolean, speakEnergy: number, weight = 1): Pose {
   const pose: Pose = {
     // Relaxed hanging arms are never straight: a few degrees of elbow, drifting slowly and independently.
     ParamElbowL: 6 + 2.5 * noise(t * 0.5, 1),
@@ -436,10 +436,10 @@ export function idlePose(t: number, legShift: number, speaking: boolean, speakEn
   };
   if (speaking) {
     // Talking: small head emphasis following the voice, an occasional low hand gesture.
-    const beat = speakEnergy * (0.5 + 0.5 * noise(t * 2.2, 7));
+    const beat = weight * speakEnergy * (0.5 + 0.5 * noise(t * 2.2, 7));
     pose.ParamAngleY = (pose.ParamAngleY ?? 0) + 2.2 * beat;
-    pose.ParamAngleZ = (pose.ParamAngleZ ?? 0) + 1.5 * noise(t * 0.7, 8);
-    const hand = smoother((noise(t * 0.35, 9) - 0.2) / 0.5);
+    pose.ParamAngleZ = (pose.ParamAngleZ ?? 0) + weight * 1.5 * noise(t * 0.7, 8);
+    const hand = weight * smoother((noise(t * 0.35, 9) - 0.2) / 0.5);
     pose.ParamElbowR += 26 * hand * (0.6 + 0.4 * speakEnergy);
     pose.ParamArmR -= 2 * hand;
   }

@@ -7,6 +7,35 @@ const builtinJson = import.meta.glob<CharacterJson>("../../../../characters/*/ch
   eager: true,
   import: "default",
 });
+// Five supplied characters include a complete Cubism export and a separate Iki rig.
+// Use one complete descriptor at a time. Mixing motion maps can send the wrong pose to a rig.
+const cubismById = new Map(Object.values(import.meta.glob<CharacterJson>(
+  "../../../../characters/*/source/character.live2d.json", { eager: true, import: "default" },
+)).map(pack => [pack.id, pack]));
+
+export type Rig = "live2d" | "iki";
+export function canChooseRig(pack: CharacterPack): boolean {
+  return pack.source === "builtin" && cubismById.has(pack.id);
+}
+
+export function cubismAvailable(): boolean {
+  return typeof window !== "undefined" && "Live2DCubismCore" in window;
+}
+
+function preferredRig(id: string): Rig {
+  if (!cubismAvailable()) return "iki";
+  try {
+    return localStorage.getItem("hikari.rig." + id) === "iki" ? "iki" : "live2d";
+  } catch {
+    return "live2d";
+  }
+}
+
+export function saveRig(pack: CharacterPack, rig: Rig) {
+  if (!canChooseRig(pack) || (rig === "live2d" && !cubismAvailable())) throw new Error("Renderer unavailable");
+  localStorage.setItem("hikari.rig." + pack.id, rig);
+}
+
 const builtinPersona = import.meta.glob<string>("../../../../characters/*/persona.md", {
   eager: true,
   query: "?raw",
@@ -39,10 +68,11 @@ export function userUrl(id: string, rel: string): string {
   return `hikari-pack://localhost/${id}/${rel.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-export function builtinPacks(): CharacterPack[] {
+export function builtinPacks(choose: (id: string) => Rig = preferredRig): CharacterPack[] {
   return Object.entries(builtinJson)
-    .map(([path, json]) => {
+    .map(([path, base]) => {
       const id = idFromPath(path);
+      const json = base.renderer === "iki" && choose(id) === "live2d" ? cubismById.get(id) ?? base : base;
       return {
         ...json,
         id,

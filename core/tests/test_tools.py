@@ -259,8 +259,9 @@ def test_hub_timer_rings_with_a_turn_of_her_own(monkeypatch, assert_valid):
         start = until(ws, lambda f: f["type"] == "turn.start", frames)  # her own turn when it rings
         until(ws, lambda f: f["type"] == "tts.end", frames)
     assert start["payload"]["reason"] == "text"
-    assert "a 1-second timer is running" in llm.requests[0]
-    assert llm.requests[1].startswith("(Your 1-second timer just went off:")
+    assert not llm.requests  # timers work even when the selected model is unavailable
+    said = " ".join(f["payload"]["text"] for f in frames if f["type"] == "tts.chunk")
+    assert "Timer started." in said and "1 second" in said and "Time’s up!" in said
     # her own "timer went off" turn is never read as a new timer request (it would ring forever)
     assert [f["type"] for f in frames].count("tool.request") == 1 and not app.state.hub._timers
     assert_valid(frames)
@@ -353,3 +354,88 @@ def test_her_own_turns_follow_the_conversation_language_not_the_instruction():
     assert "English only" not in seen[0] and "Reply in" not in seen[0]
     assert "Reply in Hindi" in seen[1]
     assert "English only" in seen[2]  # a user's own English still gets it
+
+
+def test_application_scan_only_when_relevant():
+    from hikari_core.tools import needs_app_lookup
+
+    for message in ("Hey, how are you?", "set a timer for 5 minutes", "don't open Safari", "start a 5 minute timer"):
+        assert not needs_app_lookup(message)
+    for message in ("Open VS Code and set a timer", "zara Chrome kholo", "launch Notes"):
+        assert needs_app_lookup(message)
+
+
+def test_unavailable_live_requests_never_report_success():
+    assert "No reminder was created" in detect("Remind me about tomorrow at ten", {}).notes[0]
+    assert "No live weather" in detect("आज मौसम कैसा है", {}).notes[0]
+
+
+def test_standalone_status_is_grounded_and_leaves_conversation_alone():
+    from datetime import datetime
+
+    from hikari_core.local_answers import answer
+
+    now = datetime(2026, 12, 13, 17, 3)
+
+    def respond(text, lang="en"):
+        return answer(text, lang, detect(text, APPS), now=now)
+
+    assert "5:03 PM" in respond("Hey Hikari, what time is it?")
+    assert "रविवार" in respond("आज कौन सा दिन है?", "hi")
+    assert "December" in respond("Aaj date kya hai?", "hinglish")
+    assert "can't check" in respond("How's the weather in Pune?")
+    assert "ताज़ा" in respond("नमस्ते हिकारी आज मौसम कैसा है", "hi")
+    assert "कितनी देर" in respond("कल मेरी meeting है मुझे reminder चाहिए", "hinglish")
+    assert "How long" in respond("Hey, could you remind me to phone someone?")
+    assert respond("Explain how to forecast weather") is None
+    assert respond("What time is it in Tokyo?") is None
+    assert respond("What time is it and why are you awake?") is None
+    assert respond("Open Safari") is None
+    assert respond("set a 5 minute timer") is None  # no success without an outcome
+
+
+def test_timer_recognition_and_negation():
+    assert calls("५ मिनट का टाइमर लगा दो")[0] == [("timer.set", "read", {"seconds": 300})]
+    assert calls("set a timer for 1 hour 15 minutes")[0] == [("timer.set", "read", {"seconds": 4500})]
+    assert calls("remind me in 2 minutes to open Safari")[0] == [
+        ("timer.set", "read", {"seconds": 120, "label": "open Safari"})
+    ]
+    for text in (
+        "Don't cancel my timer",
+        "don’t set a 5 minute timer",
+        "5 मिनट का टाइमर मत लगाओ",
+        "Did you set a timer for 5 minutes?",
+        "remind me to open Safari tomorrow",
+    ):
+        assert not calls(text)[0]
+
+
+def test_follow_up_creates_one_countdown_only_for_the_same_client(monkeypatch, assert_valid):
+    app, llm = hub_app(monkeypatch, [])
+    frames = []
+    with TestClient(app) as client, client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        for ws in (a, b):
+            ws.send_json(env("hello", {"role": "ui", "protocolVersion": PROTOCOL_VERSION}))
+            ws.receive_json()
+
+        def ask(ws, message):
+            ws.send_json(env("text.in", {"text": message}))
+            start = len(frames)
+            # A barge_in tts.end from cancelling the previous (already finished speaking) turn can arrive
+            # before this turn's own frames; only this turn's complete end ends the wait.
+            until(a, lambda f: f["type"] == "tts.end" and f["payload"].get("reason") == "complete", frames)
+            return [f["payload"] for f in frames[start:] if f["type"] == "tool.request"]
+
+        assert not ask(a, "Remind me about my meeting tomorrow at 10")
+        assert not llm.requests
+        assert not ask(b, "five minutes")
+        calls = ask(a, "in five minutes")
+        assert len(calls) == 1 and calls[0]["args"]["seconds"] == 300
+        assert "meeting" in calls[0]["args"]["label"]
+        assert not ask(a, "ten minutes")
+        assert len(llm.requests) == 2
+        assert not ask(a, "Remind me to eat")
+        assert not ask(a, "Never mind.")
+        assert not ask(a, "ten minutes")
+        assert len(app.state.hub._timers) == 1
+    assert_valid(frames)

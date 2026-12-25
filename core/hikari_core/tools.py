@@ -109,6 +109,17 @@ class Call:
 class Detected:
     calls: list[Call]
     notes: list[str]  # for the LLM, with this message only (never stored)
+    asks_delay: bool = False
+    reply: str | None = None  # filled by the hub only after the action has an outcome
+
+
+def needs_app_lookup(text: str) -> bool:
+    """Keep directory scans off the normal chat path, including timer-only requests."""
+    return not _NOT_A_REQUEST.search(text) and any(
+        not re.search(r"\b(?:timer|alarm)\b", m.group("app"), re.I)
+        for rx in (_OPEN_EN, _OPEN_HI)
+        for m in rx.finditer(text)
+    )
 
 
 def installed_apps(dirs: tuple[Path, ...] = APP_DIRS) -> dict[str, str]:
@@ -145,7 +156,7 @@ def _seconds(n: str, unit: str) -> int:
     value = float(n) if re.fullmatch(r"\d+(?:\.\d+)?", n) else _NUM_WORDS[n.lower()]
     u = unit.lower()
     mult = 1 if u.startswith("sec") else 3600 if u.startswith(("hour", "hr", "ghant")) else 60
-    return int(value * mult)
+    return int(value * mult) if value <= MAX_TIMER_S else MAX_TIMER_S + 1
 
 
 def label(seconds: int) -> str:
@@ -158,20 +169,46 @@ def label(seconds: int) -> str:
     return " ".join(parts)
 
 
+def countdown_reply(text: str) -> str | None:
+    """Only accept a duration alone in response to a timer clarification."""
+    value = text.strip().rstrip(" .!?।")
+    if m := re.fullmatch(rf"(?:in |after |for )?{_N}\s*{_UNIT}(?: please| from now| baad)?", value, re.I):
+        return f"timer for {m['n']} {m['unit']}"
+    if m := re.fullmatch(r"(\d+)\s*(सेकंड|मिनट|घंटे|घंटा)(?: बाद| में)?", value):
+        return f"{m[1]} {m[2]} का टाइमर"
+    return None
+
+
 def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> Detected:
     """The tool calls in one user message, and what to tell the LLM about them. `timers` = how many are running."""
     out = Detected([], [])
-    if not text.strip():
+    if (
+        not text.strip()
+        or _NOT_A_REQUEST.search(text.replace("’", "'"))
+        or re.search(r"बंद मत|मत (?:कर|लगा)|(?:nahi|nahin|mat) (?:karo|lagao)", text, re.I)
+    ):
         return out
     # Timers first: "start a 25 minute timer" is a timer, not an app called "a 25 minute timer".
     seconds, what = None, None
-    if _CANCEL_TIMER.search(text):
+    if _CANCEL_TIMER.search(text) or re.search(r"टाइमर (?:बंद|रद्द) कर", text):
         out.calls.append(Call("timer.cancel", "read", "Cancel the running timer(s)", {}))
         out.notes.append(
             "(You just cancelled their timer, as they asked. Say so in a few words.)"
             if timers
             else "(They asked you to cancel a timer, but none is running. Tell them briefly.)"
         )
+    elif m := re.search(r"(?<![\d.])(\d{1,6})\s*(सेकंड|मिनट|घंटे|घंटा)\s*(?:का |की )?(?:टाइमर|अलार्म|बाद याद दिला)", text):
+        seconds = int(m[1]) * {"सेकंड": 1, "मिनट": 60, "घंटे": 3600, "घंटा": 3600}[m[2]]
+    elif m := re.search(
+        r"\b(?:(?:timer for|remind me in) )?(\d{1,3})\s*(?:hours?|hrs?) (?:and )?(\d{1,3})\s*min(?:ute)?s?\b",
+        text,
+        re.I,
+    ):
+        # Never accept only the minute part of a compound duration.
+        if re.search(r"\b(?:timer|alarm|remind me in)\b", text, re.I):
+            seconds = int(m[1]) * 3600 + int(m[2]) * 60
+            if tail := re.match(r"\s+to ([^.!?]{1,60})", text[m.end() :], re.I):
+                what = tail[1].strip()
     elif _HALF_HOUR.search(text):
         seconds = 1800
     else:
@@ -180,7 +217,7 @@ def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> De
                 seconds = _seconds(m.group("n"), m.group("unit"))
                 what = (m.groupdict().get("what") or "").strip() or None
                 break
-    if seconds:
+    if seconds is not None:
         if not 1 <= seconds <= MAX_TIMER_S:
             out.notes.append("(They asked for a timer you can't set: up to 24 hours only. Tell them briefly.)")
         else:
@@ -197,8 +234,17 @@ def detect(text: str, apps: dict[str, str] | None = None, timers: int = 0) -> De
                 f"(Already done: a {label(seconds)} timer{about} is running for them, and you'll tell them when "
                 "it rings. Mention it in a few words.)"
             )
-    if _NOT_A_REQUEST.search(text):
-        return out
+    if not seconds and re.search(r"\bremind me (?:to|about|at|tomorrow)\b", text, re.I):
+        out.notes.append(
+            "(No reminder was created. You can only set a countdown of up to 24 hours while the app runs. "
+            "Ask how many minutes or hours from now.)"
+        )
+    if re.search(r"\b(?:weather|forecast|mausam)\b|मौसम", text, re.I):
+        out.notes.append("(No live weather data is available. Say so without guessing the conditions.)")
+    # A reminder label can contain a request for later ("remind me in 5 minutes to open Safari").
+    # It is never an instruction to start that app now.
+    if reminder := re.search(r"\bremind me\b|\b(?:set|add|schedule|create) (?:a )?reminder\b", text, re.I):
+        text = text[: reminder.start()]
     apps = installed_apps() if apps is None else apps
     for rx in (_OPEN_EN, _OPEN_HI):
         for m in rx.finditer(text):

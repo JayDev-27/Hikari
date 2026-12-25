@@ -51,4 +51,4 @@ tauri-nspanel = "2.1.1"
 objc2 = "=0.6.5"
 block2 = "=0.6.2"
 # Memory meters (sysmem.rs): sysctl / host_statistics64 / proc_pid_rusage; already in the tree, pinned to the lock.
-libc = "=0.2.191"
+libc = "=0.2.192"

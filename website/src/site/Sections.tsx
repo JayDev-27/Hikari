@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, Github, KeyRound, Lock, MousePointerClick, Moon, ShieldCheck, Layers, Mic, MessageCircle } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, KeyRound, Lock, MousePointerClick, Moon, ShieldCheck, Layers, Mic, MessageCircle } from 'lucide-react';
 import { APP_SCREENS, CAST_CHARACTERS, GITHUB_REPO_URL, HOTKEYS, PHONE_CHAT, ROADMAP_MILESTONES } from '../data/hikariData';
+import { GithubIcon } from './GithubIcon';
 import { gsap, ScrollTrigger, magnetic, prefersReducedMotion } from './motion';
 
 /* ── Statement ─────────────────────────────────────────────────────────────── */
@@ -402,7 +403,7 @@ export function OpenSource() {
           </p>
           <div className="open-actions" data-reveal>
             <a ref={btn} className="btn btn-dark" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-              <Github size={17} /> Star on GitHub
+              <GithubIcon size={17} /> Star on GitHub
             </a>
             <a className="btn btn-line" href={`${GITHUB_REPO_URL}/issues?q=is%3Aissue+is%3Aopen+label%3Awocs`} target="_blank" rel="noreferrer">
               Find an issue <ArrowUpRight size={16} />

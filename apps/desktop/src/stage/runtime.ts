@@ -1,3 +1,5 @@
+import { normalizeSettings } from "../settings/model";
+import { loadSettings } from "../settings/native";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -126,6 +128,12 @@ export class StageRuntime {
   fallbackHit?: (x: number, y: number) => boolean;
 
   private character?: CharacterPack;
+  private settingsVersion = 0;
+  private sendSettings(raw: unknown) {
+    if (!this.core.connected) return;
+    const { profile, language } = normalizeSettings(raw);
+    this.core.send("settings.update", { profile, language });
+  }
 
   /** Active character changed: tell the core (persona + memory namespace). */
   setCharacter(pack: CharacterPack): void {
@@ -156,6 +164,12 @@ export class StageRuntime {
     this.core.onStatus = (ok, reason) => {
       useStage.getState().setCore(ok);
       if (ok) this.sendCharacter();
+      if (ok && inTauri) {
+        const version = ++this.settingsVersion;
+        void loadSettings().then(raw => {
+          if (version === this.settingsVersion) this.sendSettings(raw);
+        }).catch(() => undefined);
+      }
       this.coreStatus = { connected: ok, ...(reason ? { reason } : {}) };
       if (inTauri) void emit("core://status", this.coreStatus);
     };
@@ -363,6 +377,10 @@ export class StageRuntime {
           // Dev: with no core running, releasing PTT plays the mock turn.
           setTimeout(() => this.playMock(), 300);
         }
+      }));
+      this.subs.add(listen<unknown>("settings://changed", e => {
+        this.settingsVersion++;
+        this.sendSettings(e.payload);
       }));
       this.subs.add(listen<boolean>("hotkey://mute", (e) => void this.voice.setMuted(e.payload).then(() => this.syncMic())));
       this.subs.add(listen<boolean>("stage://visible", (e) => this.setVisible(e.payload)));

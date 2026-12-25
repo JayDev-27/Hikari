@@ -65,6 +65,10 @@ class HimaSTT:
             self._model = HimaMLX(path)
         return self._model
 
+    def unload(self) -> None:
+        with self._lock:
+            self._model = None
+
     def warmup(self) -> None:
         self.transcribe(np.zeros(STT_RATE, dtype=np.float32), STT_RATE)
 
@@ -85,6 +89,8 @@ class HimaSTT:
             m = self._load()
             pieces = [self._piece(m, p) for p in split_windows(audio, STT_RATE, MAX_SECONDS)]
         text = " ".join(t for t, _ in pieces if t)
+        # Hima occasionally expands the app name after an English greeting. Leave ordinary names alone.
+        text = re.sub(r"^(hi|hey|hello)(,? +)harikari\b", r"\1\2Hikari", text, flags=re.I)
         tag_language = [lang for t, lang in pieces if t]  # every window's tag: a long utterance can switch language
         language = hima_language(tag_language, text) if text else "unknown"
         log.debug("hima %d window(s) tag=%s → %s: %r", len(pieces), tag_language, language, text)

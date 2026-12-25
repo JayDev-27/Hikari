@@ -18,6 +18,24 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
   to ~0 s. The bench now passes the character's `defaultLanguage` like the app does.
 - **Still open for 1.2 s:** the LLM, 1.0–1.3 s to the first token plus ~0.4 s to the first sentence end.
 
+## 2026-12-13 — Live settings, voice adaptation and full-body movement
+
+Protocol 0.3.0 adds `settings.update` for profile and language. Provider and key changes restart the managed
+core. The desktop keeps keys in Keychain. Older preview selections cannot authorize remote speech. Explicit
+agent and MCP calls use separate desktop helpers, each requiring native confirmation. See [Connections](docs/CONNECTIONS.md).
+
+Semantic memory uses only loopback Ollama and falls back to text search. [Voice Lab](voices/README.md)
+fits a local style offset against frozen Kokoro weights. Audio, consent and derived data share one deletion
+boundary. Compare the held-out samples by ear. Spectral distance and speed cannot establish speaker identity.
+
+Full-body tracking separates eye, neck and shoulder response times. When Cubism Core is installed, all
+nine built-ins use Cubism by default. Five have independent Iki exports with different signature gestures.
+The Studio selector stores a rig preference per character. The five layered Cubism models project the face
+and hair together with a smooth transition at the collar. See [validation results](docs/PLAN.md).
+
+- Reuse HTTP clients across turns, drain the HTTP boundary after the final token with a bounded wait, and buffer overlapping words only for a continuation. Skip application discovery on ordinary chat.
+- Check both Iki and Live2D packs. Use capped texture mipmaps for thin Iki outlines, phrase-level motion, gaze-driven lids and the available speech channels on each rig. The artwork remains stylized. The additional Iki mip levels trade GPU memory for smoother sampling.
+
 ## 2026-12-10 — The stage recovers when WebKit drops its WebGL context (A's folder, found in B's whole-app test)
 
 In the whole-app test the stage turned into an opaque white box: the caption bubble still showed, but there was no
