@@ -1,0 +1,55 @@
+name: Temporary cloud Mac test for #161
+# Temporary: this branch is deleted after the run. No secrets, read-only, never merged.
+on:
+  push:
+    branches: [test/161-cloud-mac]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          uname -m; sysctl -n machdep.cpu.brand_string; sw_vers -productVersion
+          pipx install uv==0.13.6
+      - name: Install both locked versions
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          git archive origin/main core | tar x -C "$RUNNER_TEMP/old"
+          (cd core && uv sync --frozen --extra speech -q)
+          (cd "$RUNNER_TEMP/old/core" && uv sync --frozen --extra speech -q)
+      - name: Speech engines import
+        run: |
+          cd core && uv run --frozen --extra speech python -c "
+          import transformers, mlx.core as mx, mlx_lm
+          from hikari_core.engines import stt_hima, stt_whisper, tts_kokoro
+          import hikari_core.turns
+          print('transformers', transformers.__version__, 'mlx', mx.default_device(), mx.ones(3).sum())"
+      - name: Speech path on both versions (made-up weights, offline)
+        run: |
+          T="$PWD/cloudtest"; O="$RUNNER_TEMP"
+          (cd "$O/old/core" && .venv/bin/python "$T/voice_paths.py" "$O/w.pth" "$O/old.npz")
+          (cd core && .venv/bin/python "$T/voice_paths.py" "$O/w.pth" "$O/new.npz")
+          core/.venv/bin/python "$T/compare.py" "$O/old.npz" "$O/new.npz"
+      - name: Core tests with the speech packages installed
+        run: cd core && uv run --frozen --extra speech pytest -q
+      - name: Build the bundled core
+        run: |
+          scripts/build_core_runtime.sh
+          B=build/core-runtime/hikari-core; cat $B/BUILD-INFO; du -sh $B
+          ls $B/python/lib/python3.12/site-packages | grep -iE '^(transformers|kernels|tomlkit)'
+      - name: Run the bundled core
+        run: |
+          B="$PWD/build/core-runtime/hikari-core"
+          PYTHONDONTWRITEBYTECODE=1 "$B/python/bin/python3.12" -s cloudtest/voice_paths.py "$RUNNER_TEMP/w.pth" "$RUNNER_TEMP/bundle.npz"
+          core/.venv/bin/python cloudtest/compare.py "$RUNNER_TEMP/new.npz" "$RUNNER_TEMP/bundle.npz"
+          "$B/bin/hikari-core" --engines mock --port 8799 > "$RUNNER_TEMP/core.log" 2>&1 & P=$!
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8799/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:8799/health; echo; kill $P; tail -5 "$RUNNER_TEMP/core.log"
