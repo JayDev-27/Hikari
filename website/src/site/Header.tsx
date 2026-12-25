@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Github, Menu, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { GITHUB_REPO_URL, NAV } from '../data/hikariData';
+import { GithubIcon } from './GithubIcon';
 import { magnetic, scrollToTarget } from './motion';
 
 /**
@@ -67,7 +68,7 @@ export function Header({ onGet }: { onGet: () => void }) {
       </nav>
       <div className="hd-actions">
         <a className="hd-icon" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" aria-label="Hikari on GitHub">
-          <Github size={17} strokeWidth={1.8} />
+          <GithubIcon size={17} strokeWidth={1.8} />
         </a>
         <button ref={cta} type="button" className="btn btn-line btn-small" onClick={onGet}>
           Get Hikari
