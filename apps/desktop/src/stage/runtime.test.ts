@@ -227,6 +227,8 @@ describe("StageRuntime native interaction contracts (#75)", () => {
     expect(capturedCursorHandler).not.toBeNull();
     capturedCursorHandler!({ payload: { x: 200, y: 90, inside: true, gx: 400, gy: 500 } });
     expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(0, -0);
+    capturedCursorHandler!({ payload: { x: 300, y: 140, inside: true, gx: 500, gy: 550 } });
+    expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(0.25, -0.2);
     capturedCursorHandler!({ payload: { x: 2000, y: -2000, inside: false, gx: 2400, gy: -1500 } });
     expect(mockAvatar.lookAt).toHaveBeenLastCalledWith(1, 1);
     capturedCursorHandler!({ payload: { x: -2000, y: 2000, inside: false, gx: -1600, gy: 2500 } });
@@ -241,6 +243,14 @@ describe("StageRuntime native interaction contracts (#75)", () => {
       (mockAvatar.hitTest as Mock).mockReturnValue("Head");
       capturedCursorHandler!({ payload: { x: 160, y: 80, inside: true, gx: 100, gy: 200 } });
       expect(mockInvoke).toHaveBeenCalledWith("set_click_through", { ignore: false });
+
+      (mockAvatar.hitTest as Mock).mockReturnValue(null);
+      capturedCursorHandler!({ payload: { x: 162, y: 82, inside: true, gx: 102, gy: 202 } });
+      vi.advanceTimersByTime(30);
+      (mockAvatar.hitTest as Mock).mockReturnValue("Head");
+      capturedCursorHandler!({ payload: { x: 160, y: 80, inside: true, gx: 100, gy: 200 } });
+      vi.advanceTimersByTime(60);
+      expect(mockInvoke).not.toHaveBeenCalledWith("set_click_through", { ignore: true });
 
       (mockAvatar.hitTest as Mock).mockReturnValue(null);
       capturedCursorHandler!({ payload: { x: 162, y: 82, inside: true, gx: 102, gy: 202 } });
@@ -273,9 +283,16 @@ describe("StageRuntime native interaction contracts (#75)", () => {
       source: "ui", playedUntilSeq: 3, playedMsInSeq: 75,
     });
     expect(mockVoice.pttDown).toHaveBeenCalledOnce();
-    const stopOrder = stop.mock.invocationCallOrder[0];
     const startOrder = mockVoice.pttDown.mock.invocationCallOrder[0];
-    expect(stopOrder).toBeLessThan(startOrder);
+    expect(stop.mock.invocationCallOrder[0]).toBeLessThan(startOrder);
+    expect(clear.mock.invocationCallOrder[0]).toBeLessThan(startOrder);
+    const visemeIndex = mockAvatar.setVisemes.mock.calls.findIndex(([value]) =>
+      JSON.stringify(value) === JSON.stringify({ aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 }));
+    const idleIndex = (state.setState as Mock).mock.calls.findIndex(([value]) => value === "idle");
+    const bargeIndex = mockSend.mock.calls.findIndex(([event]) => event === "barge_in");
+    expect(mockAvatar.setVisemes.mock.invocationCallOrder[visemeIndex]).toBeLessThan(startOrder);
+    expect((state.setState as Mock).mock.invocationCallOrder[idleIndex]).toBeLessThan(startOrder);
+    expect(mockSend.mock.invocationCallOrder[bargeIndex]).toBeLessThan(startOrder);
     await mockVoice.pttDown.mock.results[0].value;
     runtime.destroy();
   });
