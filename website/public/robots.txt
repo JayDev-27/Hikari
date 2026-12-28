@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://hikari-companion.vercel.app/sitemap.xml
+Sitemap: https://hikari-ai-companion.vercel.app/sitemap.xml
