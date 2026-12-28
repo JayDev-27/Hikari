@@ -43,7 +43,7 @@ NOTE_AT = 0.25  # how far from her baseline the mood must move to be worth a not
 REST_AT = 0.12  # … and to show on her face between replies
 REST_MAX = 0.35  # resting expression intensity at the strongest mood
 
-_WORDS = re.compile(r"(?:\w|[ऀ-෿])+")
+_WORDS = re.compile(r"(?:\w|[ऀ-෿])+(?:'(?:\w|[ऀ-෿])+)*")
 # word → (valence, arousal) nudges. Romanised Hindi as people type it, Devanagari, and English.
 LEXICON: dict[str, tuple[float, float]] = {
     **dict.fromkeys(
@@ -71,6 +71,10 @@ LEXICON: dict[str, tuple[float, float]] = {
 NEGATIONS = frozenset("not no never dont don't isn't wasn't nahi nahin na mat नहीं ना मत".split())
 
 
+def _is_negation(word: str) -> bool:
+    return word in NEGATIONS or word.endswith("n't")
+
+
 def sentiment(text: str) -> tuple[float, float] | None:
     """Weighted (valence, arousal) nudge of the words in a message, or None when nothing in it carries feeling.
 
@@ -82,7 +86,7 @@ def sentiment(text: str) -> tuple[float, float] | None:
         if w not in LEXICON:
             continue
         v, a = LEXICON[w]
-        if NEGATIONS & set(words[max(0, i - 2) : i + 2]):
+        if any(_is_negation(tok) for tok in words[max(0, i - 2) : i + 2]):
             v = -v * 0.8
         hits.append((v, a, 2.0 if v < 0 else 1.0))
     if not hits:

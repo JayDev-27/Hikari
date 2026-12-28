@@ -172,6 +172,23 @@ def test_infer_emotion_when_the_model_forgets_cues():
     assert infer_emotion("Arre nahi! Chalo break lete hain.", "aaj bahut thak gayi hoon") == ("sorrow", 0.4)
 
 
+def test_contraction_and_existing_negations():
+    from hikari_core.mood import infer_emotion
+
+    for apos in ("'", "’"):
+        assert infer_emotion(f"I don{apos}t love this")[0] in ("sorrow", "angry")
+        assert infer_emotion(f"That isn{apos}t great")[0] in ("sorrow", "angry")
+        assert infer_emotion(f"I don{apos}t hate you")[0] == "joy"
+        assert infer_emotion(f"you aren{apos}t stupid")[0] == "joy"
+        assert sentiment(f"I didn{apos}t enjoy it") is None
+        assert sentiment(f"can{apos}t be happy")[0] < 0
+        assert sentiment(f"won{apos}t be great")[0] < 0
+    assert infer_emotion("not great") == ("sorrow", 0.5)
+    assert sentiment("not happy")[0] < 0
+    assert sentiment("khush nahi")[0] < 0
+    assert sentiment("खुश नहीं")[0] < 0
+
+
 def test_reply_without_cues_still_shows_an_emotion_and_no_emoji(assert_valid):
     from hikari_core.server import create_app
 
