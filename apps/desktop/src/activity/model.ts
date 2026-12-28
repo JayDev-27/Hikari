@@ -301,11 +301,20 @@ export function filterEntries(entries: Entry[], f: Filter): Entry[] {
   });
 }
 
-/** "820 ms", "4.2 s", "3 min 05 s". */
+/** "820 ms", "4.2 s", "3 min 05 s", "1 h 00 min". */
 export function formatDuration(ms: number | undefined): string {
   if (ms === undefined) return "";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
-  const m = Math.floor(ms / 60_000);
-  return `${m} min ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")} s`;
+  const roundedMs = Math.round(ms);
+  if (roundedMs < 1000) return `${roundedMs} ms`;
+  const roundedTenths = Math.round(ms / 100);
+  if (roundedTenths < 100) return `${(roundedTenths / 10).toFixed(1)} s`;
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  if (totalSeconds < 3600) {
+    const m = Math.floor(totalSeconds / 60);
+    return `${m} min ${String(totalSeconds % 60).padStart(2, "0")} s`;
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const h = Math.floor(totalMinutes / 60);
+  return `${h} h ${String(totalMinutes % 60).padStart(2, "0")} min`;
 }

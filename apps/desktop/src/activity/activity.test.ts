@@ -363,8 +363,15 @@ describe("filters", () => {
   it("formats durations", () => {
     expect(formatDuration(undefined)).toBe("");
     expect(formatDuration(820)).toBe("820 ms");
+    expect(formatDuration(999.6)).toBe("1.0 s");
     expect(formatDuration(4210)).toBe("4.2 s");
+    expect(formatDuration(9950)).toBe("10 s");
     expect(formatDuration(42_000)).toBe("42 s");
+    expect(formatDuration(59_600)).toBe("1 min 00 s");
+    expect(formatDuration(119_600)).toBe("2 min 00 s");
+    expect(formatDuration(179_999)).toBe("3 min 00 s");
     expect(formatDuration(185_000)).toBe("3 min 05 s");
+    expect(formatDuration(3_599_600)).toBe("1 h 00 min");
+    expect(formatDuration(3_600_000)).toBe("1 h 00 min");
   });
 });
