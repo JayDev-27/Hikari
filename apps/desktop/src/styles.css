@@ -93,25 +93,6 @@ body,
 .mic-row {
   margin: 4px 0;
 }
-.meter {
-  display: inline-block;
-  width: 60px;
-  height: 7px;
-  margin-left: 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.15);
-  overflow: hidden;
-  vertical-align: middle;
-}
-.meter > span {
-  display: block;
-  height: 100%;
-  background: #8fb3ff;
-  transition: width 60ms linear;
-}
-.meter > span.voiced {
-  background: #7be495;
-}
 
 .stage.switching canvas {
   opacity: 0;
@@ -190,4 +171,3 @@ html.panel button.primary {
 html.panel button.danger {
   color: var(--p-err);
 }
-
