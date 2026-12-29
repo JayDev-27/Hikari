@@ -1,5 +1,6 @@
 import { HikariFlower } from "../ui/HikariFlower";
 import { useEffect, useMemo, useReducer, useState, type CSSProperties, type ReactNode } from "react";
+import { useOptionGroup } from "../util/optionGroup";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { activeCharacterId, setActiveCharacterId, type CharacterPack } from "../avatar/characters";
@@ -230,14 +231,15 @@ function Feature({ icon, title, children }: { icon: ReactNode; title: string; ch
 
 function Character({ packs, selected, onPick }: { packs: CharacterPack[]; selected?: string; onPick: (p: CharacterPack) => void }) {
   const taglines = useMemo(() => new Map(packs.map((p) => [p.id, tagline(p.personaText)])), [packs]);
+  const group = useOptionGroup(packs.length, packs.findIndex((p) => p.id === selected), (i) => onPick(packs[i]));
   return (
     <>
       <Header eyebrow={stepEyebrow("character")} title="Meet your companion">
         They appear on your desktop right away. Switch any time in Character Studio.
       </Header>
-      <div className="ob-cards" role="radiogroup" aria-label="Character">
-        {packs.map((p) => (
-          <button key={p.id} role="radio" aria-checked={p.id === selected} className={`ob-card${p.id === selected ? " sel" : ""}`} style={hueStyle(p.id)} onClick={() => onPick(p)}>
+      <div className="ob-cards" role="radiogroup" aria-label="Character" onKeyDown={group.onKeyDown}>
+        {packs.map((p, i) => (
+          <button key={p.id} role="radio" aria-checked={p.id === selected} ref={group.ref(i)} tabIndex={group.tabIndex(i)} className={`ob-card${p.id === selected ? " sel" : ""}`} style={hueStyle(p.id)} onClick={() => onPick(p)}>
             <Avatar p={p} size={44} />
             <span className="ob-card-text">
               <strong>{p.displayName}</strong>
