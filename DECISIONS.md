@@ -2,6 +2,28 @@
 
 Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
 
+## 2026-12-29 — Semantic memory embeddings: EmbeddingGemma via loopback Ollama (B)
+
+- **Model chosen:** `embeddinggemma` (Google EmbeddingGemma, `gemma3` architecture, 307.58M parameters, BF16,
+  768-dim embeddings, 2048 context length, **621 MB** on disk via `ollama pull embeddinggemma`), configured as
+  the default `HIKARI_EMBED_MODEL` over loopback Ollama (`127.0.0.1:11434`) with `sqlite-vec` cosine search
+  fused into RRF (`store.py`). Falls back cleanly to FTS-only search when Ollama or the model is absent.
+- **Licence:** **Gemma Terms of Use** (last modified 2025-03-24), recorded in `docs/LICENSES.md`. Weights are
+  fetched locally by Ollama and never committed.
+- **Multilingual paraphrase verification:** `test_paraphrase_recall_multilingual` in `core/tests/test_memory.py`
+  confirms FTS-only misses and `embeddinggemma` retrieves top-1 paraphrases in English, Devanagari Hindi, and
+  romanised Hinglish (cosine similarity 0.593 EN, 0.456 HI, 0.523 Hinglish), and skips cleanly when the model
+  or `sqlite_vec` is unavailable.
+- **Measured on Apple M5 (16 GB RAM):**
+  - Semantic memory (`MemoryStore` + `embeddinggemma`): cold `index_pending(6 rows)` = **1,230 ms** (includes
+    model load; runs off the hot path after extraction); warm `recall()` median = **18.0 ms** (min 12.1 ms,
+    max 24.3 ms over 10 runs, within the 40 ms retrieval budget in `docs/research/04-llm-memory.md` §3.4).
+  - Turn pipeline (`uv --directory core run python ../scripts/bench_pipeline.py --engines mock --runs 3`,
+    persona `hiyori`, 12 earlier exchanges, 160 ms output latency): median `first_chunk` **18–19 ms**,
+    `in_core` **21–22 ms**, `audible` **181–182 ms**, `total` **133–134 ms** across `voice-en`, `voice-hi`,
+    `voice-hinglish`, `text-en`, and `text-hinglish` (all ≤ 1.2 s; mock engines confirm no turn-path regression
+    when semantic indexing stays off the hot path).
+
 ## 2026-12-27 — TypeScript 7 for `tsc`, TypeScript 6 for ESLint
 
 - `typescript-eslint` needs the TypeScript 6 compiler API and exits on 7.x (stable support is tracked in

@@ -437,3 +437,45 @@ def test_real_sqlite_vec_with_stub_encoder(tmp_path, monkeypatch):
     store.delete([a.id])
     assert store._db.execute("SELECT count(*) FROM memory_vectors").fetchone()[0] == 2
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("lang", "fact", "query"),
+    [
+        ("en", "Priya is the user's younger sibling.", "my sister"),
+        ("hi", "प्रिया घर की सबसे छोटी बेटी है।", "मेरी बहन"),
+        ("hinglish", "Aarav roz subah gym jaata hai.", "workout routine kaisi"),
+    ],
+)
+def test_paraphrase_recall_multilingual(tmp_path, lang, fact, query):
+    pytest.importorskip("sqlite_vec")
+    import os
+
+    model = os.environ.get("HIKARI_EMBED_MODEL", "embeddinggemma")
+    sem = MemoryStore(tmp_path / f"{lang}.db", model)
+    try:
+        if not sem.embed:
+            pytest.skip("SQLite extension loading unavailable")
+        try:
+            probe = sem.embed.encode(["ping"], query=True)
+        except Exception:
+            probe = []
+        if not probe:
+            pytest.skip(f"Local Ollama embedding model {model!r} not available")
+
+        distractor = "The user bought a blue bicycle on Tuesday."
+        fts = MemoryStore(":memory:")
+        try:
+            fts.add(lang, "fact", fact)
+            fts.add(lang, "fact", distractor)
+            assert not fts.recall(query, lang, 3), "Expected FTS-only recall to miss paraphrase"
+        finally:
+            fts.close()
+
+        target = sem.add(lang, "fact", fact)
+        sem.add(lang, "fact", distractor)
+        assert sem.index_pending() == 2
+        hits = sem.recall(query, lang, 3)
+        assert hits and hits[0].id == target.id
+    finally:
+        sem.close()
