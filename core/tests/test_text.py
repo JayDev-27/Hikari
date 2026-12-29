@@ -125,6 +125,38 @@ class TestTags:
     def test_unclosed_bracket_released_on_flush(self):
         assert parse_stream("price < 5") == ["price < 5"]
 
+    def test_emphasis_kept_and_stage_directions_removed(self):
+        cases = [
+            ("I do *not* think so.", ["I do not think so."]),
+            ("I *really* love it.", ["I really love it."]),
+            ("5*3 is 15", ["5*3 is 15"]),
+            ("*smiles* Hi", [" Hi"]),
+            ("*tilts head*", []),
+            ("*smiles softly*", []),
+        ]
+        for raw, expected in cases:
+            assert TagParser().feed(raw) == expected
+            assert parse_stream(raw, step=1) == expected
+            assert parse_stream(raw, step=2) == expected
+
+    def test_asterisk_emphasis_and_arithmetic_edge_cases(self):
+        assert parse_stream("*Not* a chance! *Really?* Yes!", step=1) == ["Not a chance! Really? Yes!"]
+        assert parse_stream("I am *happy* to help, *not* *mad*!", step=1) == ["I am happy to help, not mad!"]
+        assert parse_stream("I **really** love it.", step=1) == ["I really love it."]
+        assert parse_stream("5 * 3 is 15", step=1) == ["5 * 3 is 15"]
+        assert parse_stream("5*3 + 4*2 = 23, *not* 8.", step=1) == ["5*3 + 4*2 = 23, not 8."]
+        assert parse_stream("I got *5* stars!", step=1) == ["I got 5 stars!"]
+        assert parse_stream("Main *bilkul* theek hoon!", step=1) == ["Main bilkul theek hoon!"]
+        assert parse_stream("That *looks* good!", step=1) == ["That looks good!"]
+
+    def test_stage_directions_edge_cases(self):
+        assert parse_stream("Hi! *looks away* Nothing.", step=1) == ["Hi!  Nothing."]
+        assert parse_stream("Wait *tilts head* what?", step=1) == ["Wait  what?"]
+        assert parse_stream("*softly smiles* Good morning.", step=1) == [" Good morning."]
+        assert parse_stream("She answered, *smiling softly*, okay.", step=1) == ["She answered, , okay."]
+        assert parse_stream("<think>plan</think>*smiles* Hi!", step=1) == [" Hi!"]
+        assert parse_stream("[joy] *tilts head*", step=1) == [Cue("emotion", "joy"), " "]
+
 
 class TestLanguage:
     def test_hima_tags(self):
