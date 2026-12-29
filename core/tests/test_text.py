@@ -162,6 +162,14 @@ class TestLanguage:
         assert guess_language("Aaj ka plan kya hai yaar?") == "hinglish"
         assert guess_language("123 !!") == "unknown"
 
+    def test_ambiguous_english_hinglish_words(self):
+        assert guess_language("What's the main idea?") == "en"
+        assert guess_language("The main reason is cost") == "en"
+        assert guess_language("My main worry is money") == "en"
+        assert guess_language("Can you hum it?") == "en"
+        assert guess_language("main ghar ja raha hoon") == "hinglish"
+        assert guess_language("main theek hoon") == "hinglish"
+
 
 class TestLanguageRules:
     def test_english_turns_get_an_english_reminder(self):

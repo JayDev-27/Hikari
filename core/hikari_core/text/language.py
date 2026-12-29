@@ -10,9 +10,11 @@ _LATIN = re.compile(r"[A-Za-z]")
 # Frequent romanised Hindi words: enough to tell Hinglish from English in short replies.
 _HINGLISH = frozenset(
     "hai hain kya nahi nahin haan acha accha achha theek thik kaise kaisa kaisi tum tumhara tumhe mujhe mera "
-    "meri main hum aap yaar kuch bahut bohot abhi aaj kal chalo karo karna kar raha rahi hoon hu matlab "
+    "meri aap yaar kuch bahut bohot abhi aaj kal chalo karo karna kar raha rahi hoon hu matlab "
     "bilkul sach ekdum arre arey bas phir jaldi kyun kyu kaun kab kahan woh wo yeh ye".split()
 )
+# Also valid English words: count them only when another Hinglish word is present.
+_HINGLISH_OR_ENGLISH = frozenset({"main", "hum"})
 
 
 def guess_language(text: str) -> str:
@@ -23,7 +25,9 @@ def guess_language(text: str) -> str:
     if deva >= latin:
         return "hi"
     words = re.findall(r"[a-z]+", text.lower())
-    if words and sum(w in _HINGLISH for w in words) / len(words) >= 0.2:
+    strong = sum(w in _HINGLISH for w in words)
+    hits = strong + sum(w in _HINGLISH_OR_ENGLISH for w in words)
+    if words and strong > 0 and hits / len(words) >= 0.2:
         return "hinglish"
     return "en"
 
