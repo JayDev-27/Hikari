@@ -71,7 +71,6 @@ ALIASES = {
 MAX_TAG = 32
 MAX_ACTION = 80
 
-_SPAN_WORDS = re.compile(r"[a-z]+(?:'[a-z]+)?")
 # 3rd-person action verbs from ALIASES plus common stage-direction verbs. Emotion adjectives in
 # ALIASES (e.g. "happy", "sad", "tired") are excluded so spoken emphasis like "I'm *happy*" stays intact.
 _ACTION_VERBS = frozenset(
@@ -82,7 +81,7 @@ _ACTION_VERBS = frozenset(
     "sips facepalms salutes curtsies fidgets sways tuts scoffs nuzzles wrinkles cocks snuggles "
     "cuddles stretches rubs leans crosses folds adjusts pauses hesitates coughs hums beams curls "
     "slumps flops startles perks brightens tucks wiggles dances spins hops flips strokes narrows "
-    "widens".split()
+    "widens sings wags".split()
 )
 # Bare/participle action words treated as stage directions when opening a sentence (or modified by a manner adverb).
 _OPENING_SINGLE_ACTIONS = frozenset(
@@ -96,7 +95,9 @@ _OPENING_SINGLE_ACTIONS = frozenset(
     "sniffling sob sobbing weep weeping sip sipping facepalm facepalming salute saluting curtsy "
     "curtsying fidget fidgeting sway swaying nuzzle nuzzling stretch stretching rub rubbing lean "
     "leaning cross crossing fold folding adjust adjusting pause pausing hesitate hesitating cough "
-    "coughing hum humming beam beaming thinking teasing".split()
+    "coughing hum humming beam beaming sing singing wag wagging thinking teasing excited "
+    "muskurati muskurate hansti haste hasti sharmati sharmate sochti sochte gati "
+    "हँसती हँसते मुस्कुराती मुस्कुराते शर्माती सोचती गाती".split()
 )
 # General verbs treated as stage directions at sentence start only when followed by another word (e.g. *looks away*).
 _OPENING_PHRASE_VERBS = frozenset(
@@ -167,7 +168,8 @@ _ACTION_BIGRAMS = frozenset(
 
 
 def _is_stage_direction(span: str, opens_sentence: bool) -> bool:
-    words = _SPAN_WORDS.findall(span.lower())
+    words = [w.strip(".,!?;:\"'()[]") for w in span.lower().split()]
+    words = [w for w in words if w]
     if not words:
         return False
     if "_".join(words) in GESTURES and (opens_sentence or len(words) >= 2):
@@ -193,7 +195,7 @@ def _is_stage_direction(span: str, opens_sentence: bool) -> bool:
     ):
         return True
     if opens_sentence and not span.rstrip().endswith(("?", "!")):
-        if first in _OPENING_SINGLE_ACTIONS or (len(words) >= 2 and first in _OPENING_PHRASE_VERBS):
+        if first in _OPENING_SINGLE_ACTIONS or (len(words) >= 2 and "[" not in span and "<" not in span):
             return True
     return False
 
