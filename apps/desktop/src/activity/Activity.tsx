@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOptionGroup } from "../util/optionGroup";
 import { inTauri, useCoreStatus } from "../ui/coreBridge";
 import { Subscriptions } from "../util/subscriptions";
 import { clearAudit, exportAudit, onAudit, readAudit, revealAudit } from "./auditStore";
@@ -27,6 +28,9 @@ export function Activity() {
   const [records, setRecords] = useState<AuditRecord[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<Filter>(DEFAULT_FILTER);
+  const statusGroup = useOptionGroup(STATUS_FILTERS.length, STATUS_FILTERS.findIndex((s) => s.id === filter.status), (i) =>
+    setFilter((f) => ({ ...f, status: STATUS_FILTERS[i].id })),
+  );
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -127,13 +131,15 @@ export function Activity() {
       </header>
 
       <div className="ac-bar">
-        <div className="ac-seg" role="radiogroup" aria-label="Status">
-          {STATUS_FILTERS.map((s) => (
+        <div className="ac-seg" role="radiogroup" aria-label="Status" onKeyDown={statusGroup.onKeyDown}>
+          {STATUS_FILTERS.map((s, i) => (
             <button
               key={s.id}
               type="button"
               role="radio"
               aria-checked={filter.status === s.id}
+              ref={statusGroup.ref(i)}
+              tabIndex={statusGroup.tabIndex(i)}
               className={filter.status === s.id ? "on" : ""}
               onClick={() => setFilter((f) => ({ ...f, status: s.id }))}
             >
