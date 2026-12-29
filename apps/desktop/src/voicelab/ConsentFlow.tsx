@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useOptionGroup } from "../util/optionGroup";
 import { IconCheck } from "../studio/icons";
 import { attestations, canAdvance, consentRecord, consentStatement, RELATIONSHIPS, STATEMENT_MIN_MS, stepLabel, stepsFor, type ConsentEvent, type ConsentState } from "./consent";
 import { finishTake, usePlayer, useRecorder } from "./audio";
@@ -23,6 +24,11 @@ export function ConsentFlow({ voice, state, dispatch, sendOp, onRecord }: {
   const rec = useRecorder(state.step === "statement");
   const player = usePlayer();
   const [statementUrl, setStatementUrl] = useState<string>();
+  const ownerGroup = useOptionGroup(
+    2,
+    state.owner === "self" ? 0 : state.owner === "other" ? 1 : -1,
+    (i) => dispatch({ type: "owner", owner: i === 0 ? "self" : "other" }),
+  );
   const steps = stepsFor(state.owner);
   const at = steps.indexOf(state.step === "submitting" ? "attest" : state.step);
 
@@ -68,11 +74,11 @@ export function ConsentFlow({ voice, state, dispatch, sendOp, onRecord }: {
       {state.step === "owner" && (
         <section className="vl-step" aria-labelledby="vl-owner-h">
           <h2 id="vl-owner-h">Whose voice is this?</h2>
-          <div className="vl-options" role="radiogroup">
-            <button role="radio" aria-checked={state.owner === "self"} className={`vl-option${state.owner === "self" ? " on" : ""}`} onClick={() => dispatch({ type: "owner", owner: "self" })}>
+          <div className="vl-options" role="radiogroup" aria-labelledby="vl-owner-h" onKeyDown={ownerGroup.onKeyDown}>
+            <button role="radio" aria-checked={state.owner === "self"} ref={ownerGroup.ref(0)} tabIndex={ownerGroup.tabIndex(0)} className={`vl-option${state.owner === "self" ? " on" : ""}`} onClick={() => dispatch({ type: "owner", owner: "self" })}>
               <IconPerson /><b>My own voice</b><span>You'll read the script yourself.</span>
             </button>
-            <button role="radio" aria-checked={state.owner === "other"} className={`vl-option${state.owner === "other" ? " on" : ""}`} onClick={() => dispatch({ type: "owner", owner: "other" })}>
+            <button role="radio" aria-checked={state.owner === "other"} ref={ownerGroup.ref(1)} tabIndex={ownerGroup.tabIndex(1)} className={`vl-option${state.owner === "other" ? " on" : ""}`} onClick={() => dispatch({ type: "owner", owner: "other" })}>
               <IconPeople /><b>Someone else's voice</b><span>They read a consent statement first, in their own voice. They need to be with you.</span>
             </button>
           </div>
