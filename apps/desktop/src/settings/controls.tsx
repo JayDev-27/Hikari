@@ -1,4 +1,5 @@
 import { useEffect, useId, type ReactNode } from "react";
+import { useOptionGroup } from "../util/optionGroup";
 import type { Badge as BadgeInfo } from "./model";
 
 /** Small macOS-style controls for the Settings window (styles in settings.css). */
@@ -69,12 +70,14 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
   size?: "wide";
 }) {
   const index = Math.max(0, options.findIndex((o) => o.id === value));
+  const group = useOptionGroup(options.length, index, (i) => onChange(options[i].id));
   return (
-    <div className={`se-seg${size === "wide" ? " wide" : ""}`} role="radiogroup" aria-label={label}
+    <div className={`se-seg${size === "wide" ? " wide" : ""}`} role="radiogroup" aria-label={label} onKeyDown={group.onKeyDown}
       style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       <span className="se-seg-pill" style={{ width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` }} />
-      {options.map((o) => (
+      {options.map((o, i) => (
         <button key={o.id} type="button" role="radio" aria-checked={o.id === value} title={o.title}
+          ref={group.ref(i)} tabIndex={group.tabIndex(i)}
           className={o.id === value ? "on" : ""} onClick={() => onChange(o.id)}>
           {o.label}
         </button>
