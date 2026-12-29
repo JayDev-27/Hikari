@@ -191,8 +191,29 @@ function MicRow({ rt }: { rt: React.RefObject<StageRuntime | null> }) {
         <option value="open">always listening</option>
       </select>{" "}
       <span className={mic.error ? "bad" : mic.open ? "ok" : ""}>{status}</span>
-      <span className="meter" aria-label="mic level">
-        <span style={{ width: `${Math.round(mic.level * 100)}%` }} className={mic.voiced ? "voiced" : ""} />
+      <span
+        role="meter"
+        aria-label="Microphone level"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.max(0, Math.min(1, mic.level)) * 100)}
+        className={mic.voiced ? "ok" : ""}
+        style={{ display: "inline-flex", verticalAlign: "middle" }}
+      >
+        <svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true">
+          {[4, 8, 12, 8, 4].map((height, index) => (
+            <rect
+              key={index}
+              x={index * 7 + 2}
+              y={(16 - height) / 2}
+              width="3"
+              height={height}
+              rx="1.5"
+              fill="currentColor"
+              opacity={mic.level > index / 5 ? 1 : 0.25}
+            />
+          ))}
+        </svg>
       </span>
       <br />
       <select
