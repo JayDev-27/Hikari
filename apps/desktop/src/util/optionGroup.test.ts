@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { optionKeyTarget } from "./optionGroup";
+import { isPlainOptionKey, optionKeyTarget, optionStartIndex } from "./optionGroup";
 
 describe("optionKeyTarget", () => {
   it("moves forward and backward with the arrow keys", () => {
@@ -45,5 +45,30 @@ describe("optionKeyTarget", () => {
   it("takes the first option when nothing is selected yet", () => {
     expect(optionKeyTarget("ArrowRight", -1, 3)).toBe(0);
     expect(optionKeyTarget("ArrowLeft", -1, 3)).toBe(1);
+  });
+});
+
+describe("isPlainOptionKey", () => {
+  it("lets an unmodified key through", () => {
+    expect(isPlainOptionKey({})).toBe(true);
+  });
+
+  it("leaves a modified key alone, so a browser shortcut keeps its meaning", () => {
+    expect(isPlainOptionKey({ altKey: true })).toBe(false);
+    expect(isPlainOptionKey({ ctrlKey: true })).toBe(false);
+    expect(isPlainOptionKey({ metaKey: true })).toBe(false);
+    expect(isPlainOptionKey({ shiftKey: true })).toBe(false);
+  });
+});
+
+describe("optionStartIndex", () => {
+  it("starts from the focused option, which Tab can reach while nothing is selected", () => {
+    expect(optionStartIndex(0, -1)).toBe(0);
+    expect(optionStartIndex(1, 0)).toBe(1);
+  });
+
+  it("falls back to the selected option when nothing has focus", () => {
+    expect(optionStartIndex(-1, 2)).toBe(2);
+    expect(optionStartIndex(-1, -1)).toBe(-1);
   });
 });
