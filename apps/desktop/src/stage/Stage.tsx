@@ -177,6 +177,7 @@ function DebugOverlay({ rt }: { rt: React.RefObject<StageRuntime | null> }) {
 
 function MicRow({ rt }: { rt: React.RefObject<StageRuntime | null> }) {
   const mic = useStage((s) => s.mic);
+  const micLevel = mic.open && !mic.muted ? Math.max(0, Math.min(1, mic.level)) : 0;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   useEffect(() => {
     // Device labels are only exposed after mic permission; refresh when the mic opens.
@@ -196,9 +197,9 @@ function MicRow({ rt }: { rt: React.RefObject<StageRuntime | null> }) {
         aria-label="Microphone level"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(Math.max(0, Math.min(1, mic.level)) * 100)}
+        aria-valuenow={Math.round(micLevel * 100)}
         className={mic.voiced ? "ok" : ""}
-        style={{ display: "inline-flex", verticalAlign: "middle" }}
+        style={{ display: "inline-flex", verticalAlign: "middle", marginLeft: 6 }}
       >
         <svg width="36" height="16" viewBox="0 0 36 16" aria-hidden="true">
           {[4, 8, 12, 8, 4].map((height, index) => (
@@ -210,7 +211,7 @@ function MicRow({ rt }: { rt: React.RefObject<StageRuntime | null> }) {
               height={height}
               rx="1.5"
               fill="currentColor"
-              opacity={mic.level > index / 5 ? 1 : 0.25}
+              opacity={micLevel > index / 5 ? 1 : 0.25}
             />
           ))}
         </svg>
