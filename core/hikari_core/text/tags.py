@@ -108,6 +108,17 @@ _OPENING_PHRASE_VERBS = frozenset(
     "bouncing cries crying melts melting freezes freezing softens softening tenses tensing relaxes "
     "relaxing raises raising shakes shaking hugs hugging kisses kissing".split()
 )
+_MID_PHRASE_VERBS = frozenset(
+    "raises shakes covers rolls clears hugs steps turns bites drops lowers lifts snaps".split()
+)
+_MID_PARTICIPLE_ACTIONS = frozenset(
+    "smiling giggling laughing chuckling gasping blushing yawning pondering smirking winking "
+    "waving nodding shrugging bowing clapping pouting tilting sighing grinning frowning scowling "
+    "glaring staring glancing peeking blinking squinting twirling whispering muttering murmuring "
+    "mumbling shivering trembling flinching snickering snorting groaning moaning squealing "
+    "exhaling inhaling sniffing sniffling sobbing weeping facepalming saluting curtsying "
+    "fidgeting swaying nuzzling".split()
+)
 _MANNER_ADVERBS = frozenset(
     "softly gently quietly shyly playfully nervously happily excitedly sheepishly mischievously slowly "
     "quickly suddenly dramatically awkwardly casually thoughtfully warmly brightly sleepily tiredly sadly "
@@ -159,11 +170,16 @@ def _is_stage_direction(span: str, opens_sentence: bool) -> bool:
     words = _SPAN_WORDS.findall(span.lower())
     if not words:
         return False
-    if "_".join(words) in GESTURES:
+    if "_".join(words) in GESTURES and (opens_sentence or len(words) >= 2):
         return True
     first = words[0]
     if first in _ACTION_VERBS:
         return True
+    if not span.rstrip().endswith(("?", "!")):
+        if first in _MID_PARTICIPLE_ACTIONS:
+            return True
+        if len(words) >= 2 and first in _MID_PHRASE_VERBS:
+            return True
     if (
         first in _MANNER_ADVERBS
         and len(words) >= 2
@@ -245,18 +261,18 @@ class TagParser:
 
     def _arithmetic_star(self, s: str, i: int, final: bool) -> str:
         """Classify `*` at s[i] as 'keep' (between digits), 'wait' (need more stream), or 'no'."""
-        if self._prev_char.isdigit():
-            if i + 1 >= len(s):
-                return "wait" if not final else "no"
-            return "keep" if s[i + 1].isdigit() else "no"
-        if self._prev_char in (" ", "\t") and self._prev_non_space.isdigit():
-            k = i + 1
-            while k < len(s) and s[k] in (" ", "\t"):
-                k += 1
-            if k == len(s):
-                return "wait" if len(s) - i <= MAX_ACTION and not final else "no"
-            return "keep" if k > i + 1 and s[k].isdigit() else "no"
-        return "no"
+        left_digit = self._prev_char.isdigit() or (self._prev_char in (" ", "\t") and self._prev_non_space.isdigit())
+        if not left_digit:
+            return "no"
+        k = i + 1
+        while k < len(s) and s[k] in (" ", "\t"):
+            k += 1
+        spaces = k - (i + 1)
+        if spaces >= MAX_ACTION:
+            return "no"
+        if k == len(s):
+            return "wait" if not final else "no"
+        return "keep" if s[k].isdigit() else "no"
 
     def _drain(self, final: bool) -> list[str | Cue]:
         out: list[str | Cue] = []
@@ -329,10 +345,9 @@ class TagParser:
                 if end - i <= MAX_ACTION and "\n" not in s[i:end]:
                     span = s[i + 1 : end]
                     if span and not _is_stage_direction(span, self._sentence_start):
-                        text += span
-                        self._advance_text(span)
-                    else:
-                        self._break_word()
+                        s = s[:i] + span + s[end + 1 :]
+                        continue
+                    self._break_word()
                     i = end + 1
                     continue
                 self._break_word()

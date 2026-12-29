@@ -156,6 +156,19 @@ class TestTags:
         assert parse_stream("She answered, *smiling softly*, okay.", step=1) == ["She answered, , okay."]
         assert parse_stream("<think>plan</think>*smiles* Hi!", step=1) == [" Hi!"]
         assert parse_stream("[joy] *tilts head*", step=1) == [Cue("emotion", "joy"), " "]
+        assert parse_stream("Hi *raises her hand* there.", step=1) == ["Hi  there."]
+        assert parse_stream("Hello *smiling* there.", step=1) == ["Hello  there."]
+        assert parse_stream("I mean *point*, not line.", step=1) == ["I mean point, not line."]
+        assert parse_stream("*<think>private plan</think>*Hi.", step=1) == ["Hi."]
+        assert parse_stream("*Hello [joy]*", step=1) == ["Hello ", Cue("emotion", "joy")]
+        assert parse_stream("5* 3", step=1) == ["5* 3"]
+        assert parse_stream("5 *3", step=1) == ["5 *3"]
+        raw79 = "5 *" + " " * 79 + "3"
+        raw80 = "5 *" + " " * 80 + "3"
+        assert TagParser().feed(raw79) == [raw79]
+        assert parse_stream(raw79, step=1) == [raw79]
+        assert TagParser().feed(raw80) == ["5 " + " " * 80 + "3"]
+        assert parse_stream(raw80, step=1) == ["5 " + " " * 80 + "3"]
 
 
 class TestLanguage:
