@@ -4,6 +4,7 @@ import { inTauri, onCore } from "../ui/coreBridge";
 import { usePanelLink } from "../memory/link";
 import { characterHue, initials, languageName } from "../studio/format";
 import { IconCheck, IconPlus, IconTrash, IconWarn } from "../studio/icons";
+import { useOptionGroup } from "../util/optionGroup";
 import { canRecord } from "./consent";
 import { canTrain, newVoiceId, OPS, voiceStatusLabel, type Voice } from "./ops";
 import { consentOf, initialUi, uiReducer } from "./state";
@@ -109,6 +110,7 @@ export function VoiceLab() {
   const picked = voice ? tabFor[voice.id] : undefined;
   const tab: Tab = picked && enabled(picked) ? picked : defaultTab();
   const setTab = (t: Tab) => voice && setTabFor((m) => ({ ...m, [voice.id]: t }));
+  const tabGroup = useOptionGroup(TABS.length, TABS.findIndex((t) => t.id === tab), (i) => setTab(TABS[i].id), (i) => !enabled(TABS[i].id));
 
   const create = (name: string, language: Language) => {
     setCreating(false);
@@ -157,10 +159,10 @@ export function VoiceLab() {
           </button>}
           <button className="st-btn st-btn-plain st-icon-btn vl-del" aria-label="Delete voice" title="Delete voice…" onClick={() => setDeleting(voice)}><IconTrash /></button>
         </header>
-        <div className="st-tabs vl-tabs" role="tablist" style={{ "--i": TABS.findIndex((t) => t.id === tab) } as CSSProperties}>
+        <div className="st-tabs vl-tabs" role="tablist" onKeyDown={tabGroup.onKeyDown} style={{ "--i": TABS.findIndex((t) => t.id === tab) } as CSSProperties}>
           <span className="st-tabs-pill vl-tabs-pill" aria-hidden="true" />
-          {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} disabled={!enabled(t.id)} onClick={() => setTab(t.id)}
+          {TABS.map((t, i) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} ref={tabGroup.ref(i)} tabIndex={tabGroup.tabIndex(i)} className={tab === t.id ? "on" : ""} disabled={!enabled(t.id)} onClick={() => setTab(t.id)}
               title={!enabled(t.id) ? (t.id === "record" || t.id === "train" ? "Complete consent first" : "Train the voice first") : undefined}>
               {!enabled(t.id) && <IconLock />}{t.label}
             </button>
