@@ -457,7 +457,10 @@ def test_paraphrase_recall_multilingual(tmp_path, lang, fact, query):
         if not sem.embed:
             pytest.skip("SQLite extension loading unavailable")
         try:
-            probe = sem.embed.encode(["ping"], query=True)
+            # Warm with the longer non-query timeout before checking the query deadline.
+            probe = sem.embed.encode(["ping"], query=False)
+            if probe:
+                probe = sem.embed.encode(["ping"], query=True)
         except Exception:
             probe = []
         if not probe:

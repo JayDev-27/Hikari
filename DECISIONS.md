@@ -21,8 +21,9 @@ Newest first. "A" = Person A (Body & Desktop), "B" = Person B (Brain & Voice).
   - Turn pipeline (`uv --directory core run python ../scripts/bench_pipeline.py --engines mock --runs 3`,
     persona `hiyori`, 12 earlier exchanges, 160 ms output latency): median `first_chunk` **18–19 ms**,
     `in_core` **21–22 ms**, `audible` **181–182 ms**, `total` **133–134 ms** across `voice-en`, `voice-hi`,
-    `voice-hinglish`, `text-en`, and `text-hinglish` (all ≤ 1.2 s; mock engines confirm no turn-path regression
-    when semantic indexing stays off the hot path).
+    `voice-hinglish`, `text-en`, and `text-hinglish` (all ≤ 1.2 s; baseline for the mock pipeline without a
+    `recall` callback—`bench_pipeline.py` constructs `Turn` with `recall=None`, so an integrated turn-path
+    latency claim requires a benchmark wired with memory recall).
 
 ## 2026-12-27 — TypeScript 7 for `tsc`, TypeScript 6 for ESLint
 
