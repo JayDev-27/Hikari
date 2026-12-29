@@ -26,6 +26,24 @@ export function optionKeyTarget(
   return null;
 }
 
+/** Only an unmodified key moves a group: Alt+ArrowLeft is a browser shortcut, not a selection. */
+export function isPlainOptionKey(event: {
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}): boolean {
+  return !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+}
+
+/**
+ * Where an arrow press starts from: the option that has focus, because Tab can land on one
+ * that is not selected yet, and `selected` is -1 until something is chosen.
+ */
+export function optionStartIndex(focused: number, selected: number): number {
+  return focused >= 0 ? focused : selected;
+}
+
 /**
  * Wires `optionKeyTarget` to a group: it keeps one option in the Tab order, moves focus
  * and selects as the keys are pressed. `selected` may be -1 while nothing is chosen.
@@ -38,7 +56,9 @@ export function useOptionGroup(
 ) {
   const refs = useRef<(HTMLElement | null)[]>([]);
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const to = optionKeyTarget(event.key, selected, count, disabled);
+    if (!isPlainOptionKey(event)) return;
+    const focused = refs.current.findIndex((el) => el !== null && el === event.target);
+    const to = optionKeyTarget(event.key, optionStartIndex(focused, selected), count, disabled);
     if (to === null) return;
     event.preventDefault();
     refs.current[to]?.focus();
