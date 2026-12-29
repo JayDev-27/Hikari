@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..prompt import APP_NAME
-from .store import MemoryStore, contained, similarity
+from .store import MemoryStore, contained, differs_in_detail, similarity
 
 log = logging.getLogger("hikari.memory")
 
@@ -119,7 +119,7 @@ def apply_ops(
     store: MemoryStore, namespace: str, ops: list[Op], source_turn_id: str | None = None, name: str | None = None
 ) -> list[str]:
     """Write the operations; returns a short log of what changed. A new memory that repeats a current one is
-    skipped (or, when it says more, replaces it)."""
+    skipped (or, when it says more, replaces it). One that changes a number or a name replaces the old one."""
     done: list[str] = []
     # Updates first, so an add that only repeats an update's new text is seen as already known.
     for op in sorted(ops, key=lambda o: o.op != "update"):
@@ -134,8 +134,13 @@ def apply_ops(
             done.append(f"updated {op.id} → {new.id}: {op.text}")
             continue
         near = store.search(op.text, namespace=namespace, k=3, touch=False)
-        if any(contained(op.text, m.text) for m in near):
+        if any(contained(op.text, m.text, at_least=1.0) for m in near):
             continue  # every word of it is already in a memory ("lives in Pune" ⊂ "moved from Delhi, lives in Pune")
+        changed = [m for m in near if m.kind == op.kind and differs_in_detail(op.text, m.text)]
+        if changed:  # the plan moved from the 12th to the 14th: the old date is no longer true
+            new = store.supersede(changed[0].id, namespace, op.text, op.kind, op.importance, source_turn_id)
+            done.append(f"updated {changed[0].id} → {new.id}: {op.text}")
+            continue
         twins = [m for m in near if similarity(m.text, op.text) >= DUPLICATE]
         if twins:
             if len(op.text) > len(twins[0].text):

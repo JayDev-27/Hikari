@@ -463,3 +463,20 @@ def contained(a: str, b: str, at_least: float = 0.85) -> bool:
     """Whether nearly every word of `a` also appears in `b` (a says nothing b doesn't)."""
     wa, wb = set(_WORD.findall(a.lower())), set(_WORD.findall(b.lower()))
     return bool(wa) and len(wa & wb) / len(wa) >= at_least
+
+
+def differs_in_detail(new: str, old: str, at_least: float = 0.85) -> bool:
+    """Whether two nearly identical sentences disagree on a number, date or name (both sides have their own)."""
+    a, b = _WORD.findall(new), _WORD.findall(old)
+    la, lb = {w.lower() for w in a}, {w.lower() for w in b}
+    if not la or not lb or len(la & lb) / max(len(la), len(lb)) < at_least:
+        return False
+
+    def has_detail(words: list[str], other: set[str]) -> bool:
+        # a digit, or a capitalised word other than the one that starts the sentence
+        return any(
+            w.lower() not in other and (any(c.isdigit() for c in w) or (i > 0 and w[0].isupper()))
+            for i, w in enumerate(words)
+        )
+
+    return has_detail(a, lb) and has_detail(b, la)
