@@ -77,6 +77,7 @@ export class StageRuntime {
     this.voice = new VoiceInput(this.core, this.playback.ctx, mode);
     this.voice.mic.deviceId = loadPref("hikari.micDevice", "") || undefined;
     this.voice.herSpeaking = () => this.playback.isPlaying;
+    this.voice.onClose = () => this.syncMic();
     this.voice.onLevel = (rms, voiced) => {
       if (useStage.getState().debug) useStage.getState().setMic({ level: Math.min(1, rms * 6), voiced });
     };
