@@ -39,7 +39,7 @@ class SayTTS:
         with tempfile.TemporaryDirectory(prefix="hikari-say-") as tmp:
             out = Path(tmp) / "out.wav"
             subprocess.run(
-                ["say", "-v", chosen, "-o", str(out), "--file-format=WAVE", f"--data-format=LEI16@{TTS_RATE}", text],
+                ["say", "-v", chosen, "-o", str(out), "--file-format=WAVE", f"--data-format=LEI16@{TTS_RATE}", "--", text],
                 check=True,
                 capture_output=True,
                 timeout=30,

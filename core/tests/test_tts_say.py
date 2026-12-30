@@ -118,6 +118,7 @@ def test_say_cli_arguments_and_temp_cleanup(monkeypatch: pytest.MonkeyPatch) -> 
         str(out_path),
         "--file-format=WAVE",
         f"--data-format=LEI16@{TTS_RATE}",
+        "--",
         "Check arguments.",
     ]
     assert out_path.name == "out.wav"
@@ -182,3 +183,15 @@ def test_phoneme_source_and_loudness_phonemes(monkeypatch: pytest.MonkeyPatch) -
     assert speech.phonemes == loudness_phonemes(speech.samples, TTS_RATE)
     assert any(p["p"] != "sil" for p in speech.phonemes)
     assert speech.phonemes[-1]["p"] == "sil"
+
+@pytest.mark.parametrize("text", ["-5 degrees", "- sure thing", "-o foo"])
+def test_say_passes_end_of_options_before_leading_dash_text(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    calls = _stub_say(monkeypatch)
+    tts = SayTTS(voice_en="Tara", voice_hi="Lekha")
+
+    tts.synthesize(text, "en")
+
+    cmd, _ = calls[0]
+    assert cmd[-2:] == ["--", text]
