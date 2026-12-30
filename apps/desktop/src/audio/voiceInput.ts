@@ -28,6 +28,7 @@ export class VoiceInput {
   private warmTimer?: ReturnType<typeof setTimeout>;
   sentFrames = 0;
   onLevel?: (rms: number, voiced: boolean) => void;
+  onClose?: () => void;
   onBarge?: (a: BargeAction) => void;
   onError?: (e: unknown) => void;
   /** Is Hikari's audio playing right now? (barge-in only matters then) */
@@ -114,6 +115,7 @@ export class VoiceInput {
       if (!this.streaming) {
         this.mic.close();
         this.preroll = [];
+        this.onClose?.();
       }
     }, WARM_MS);
   }
