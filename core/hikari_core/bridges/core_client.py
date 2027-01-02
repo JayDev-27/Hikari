@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from ..audio import encode_pcm16
 from ..protocol import PROTOCOL_VERSION
@@ -50,6 +50,16 @@ def _env(type_: str, payload: dict, msg_id: str | None = None) -> str:
     if msg_id is not None:
         envelope["id"] = msg_id  # the core echoes it as `replyTo`, like the desktop app does
     return json.dumps(envelope)
+
+
+def _parse_frame(raw: str | bytes) -> dict:
+    try:
+        msg = json.loads(raw)
+    except (TypeError, ValueError) as e:
+        raise CoreError("the core sent an invalid JSON frame") from e
+    if not isinstance(msg, dict):
+        raise CoreError("the core sent a non-object frame")
+    return msg
 
 
 class CoreClient:
@@ -87,7 +97,9 @@ class CoreClient:
                 return await asyncio.wait_for(self._hello_only(), 10)
             except TimeoutError as e:
                 raise CoreError("the core didn't say hello within 10 s") from e
-            except OSError as e:
+            except ConnectionClosed as e:
+                raise CoreError("the core closed the connection before hello") from e
+            except (OSError, WebSocketException) as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
     async def select_character(
@@ -110,7 +122,9 @@ class CoreClient:
                 await asyncio.wait_for(self._hello_only([_env("character.select", payload)]), 10)
             except TimeoutError as e:
                 raise CoreError("the core didn't answer within 10 s") from e
-            except OSError as e:
+            except ConnectionClosed as e:
+                raise CoreError("the core closed the connection before answering") from e
+            except (OSError, WebSocketException) as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
     async def query_memories(self, q: str = "", limit: int = 10) -> tuple[list[dict], int]:
@@ -145,7 +159,7 @@ class CoreClient:
                 raise CoreError(f"the core didn't answer the memory request within {MEMORY_TIMEOUT_S:.0f} s") from e
             except ConnectionClosed as e:
                 raise CoreError("The connection closed before confirmation.") from e
-            except OSError as e:
+            except (OSError, WebSocketException) as e:
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
     async def _memory_run(self, frames: list[str], request_id: str, ack_id: str | None) -> dict:
@@ -153,7 +167,7 @@ class CoreClient:
             hello = {"role": "console", "protocolVersion": PROTOCOL_VERSION, "capabilities": ["memory.active"]}
             await ws.send(_env("hello", hello))
             async for raw in ws:
-                msg = json.loads(raw)
+                msg = _parse_frame(raw)
                 if msg.get("type") == "hello":
                     if "memory.active" not in (msg["payload"].get("capabilities") or []):
                         raise CoreError("Update the core to use character-specific memory commands.")
@@ -164,7 +178,7 @@ class CoreClient:
                 raise CoreError("the core closed the connection before hello")
             wanted = ack_id or request_id
             async for raw in ws:
-                msg = json.loads(raw)
+                msg = _parse_frame(raw)
                 type_, payload = msg.get("type"), msg.get("payload") or {}
                 if type_ == "error":
                     raise CoreError(f"{payload.get('code')}: {payload.get('message')}")
@@ -178,7 +192,7 @@ class CoreClient:
         async with connect(self.url, open_timeout=10) as ws:
             await ws.send(_env("hello", {"role": "console", "protocolVersion": PROTOCOL_VERSION}))
             async for raw in ws:
-                msg = json.loads(raw)
+                msg = _parse_frame(raw)
                 payload = msg.get("payload") or {}
                 if msg.get("type") == "error":
                     raise CoreError(f"{payload.get('code')}: {payload.get('message')}")
@@ -199,7 +213,9 @@ class CoreClient:
                 return await asyncio.wait_for(self._run(frames), self.timeout_s)
             except TimeoutError as e:
                 raise CoreError(f"no reply from the core within {self.timeout_s:.0f} s") from e
-            except OSError as e:  # connection refused: the core isn't running
+            except ConnectionClosed as e:
+                raise CoreError("the core closed the connection mid-turn") from e
+            except (OSError, WebSocketException) as e:  # connection refused or failed WebSocket handshake
                 raise CoreError(f"can't reach the core at {self.url}: {e}") from e
 
     async def _run(self, frames: list[str]) -> Reply:
@@ -216,7 +232,7 @@ class CoreClient:
         spoken: list[str] = []
         written: list[str] = []
         async for raw in ws:
-            msg = json.loads(raw)
+            msg = _parse_frame(raw)
             type_, payload, tid = msg.get("type"), msg.get("payload") or {}, msg.get("turnId")
             if type_ == "error" and tid is None:
                 # Not part of a turn: a bad message or a protocol mismatch. Fatal for this request.
