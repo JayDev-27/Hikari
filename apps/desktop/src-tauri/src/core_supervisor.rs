@@ -220,15 +220,17 @@ pub fn core_env(
         env.insert("HIKARI_LLM_MODEL".into(), model.to_string());
     }
     if provider == "custom" {
-        let Some(url) = settings["customUrl"]
+        if let Some(url) = settings["customUrl"]
             .as_str()
             .filter(|url| secrets::valid_endpoint(url))
-        else {
-            return core_env(&Value::Null, key);
-        };
-        env.insert("HIKARI_LLM_BASE_URL".into(), url.to_owned());
-        if let Some(k) = key(&format!("custom:{url}")) {
-            env.insert("HIKARI_KEY_CUSTOM".into(), k);
+        {
+            env.insert("HIKARI_LLM_BASE_URL".into(), url.to_owned());
+            if let Some(k) = key(&format!("custom:{url}")) {
+                env.insert("HIKARI_KEY_CUSTOM".into(), k);
+            }
+        } else {
+            env.insert("HIKARI_LLM_PROVIDER".into(), "ollama".into());
+            env.remove("HIKARI_LLM_MODEL");
         }
     }
     for p in KEY_PROVIDERS {
@@ -430,6 +432,41 @@ mod tests {
             core_env(&s, |p| (p == "nvidia").then(|| "nim".to_string()))["HIKARI_KEY_NVIDIA"],
             "nim"
         );
+    }
+
+    #[test]
+    fn invalid_custom_url_only_resets_llm_settings() {
+        let mut s = json!({
+            "providers": {
+                "llm": {"provider": "custom", "model": "some/model"},
+                "stt": {"provider": "groq", "model": "whisper-large-v3-turbo"},
+                "tts": {"provider": "local", "model": "say"},
+                "embed": {"model": "qwen3-embedding-0.6b"}
+            },
+            "speechAccess": {"stt": "groq"}
+        });
+        let lookup = |p: &str| match p {
+            "groq" => Some("gsk_secret".to_owned()),
+            _ => None,
+        };
+        for bad in [
+            Value::Null,
+            json!("http://remote.example/v1"),
+            json!("https://a.test/?key=x"),
+        ] {
+            s["customUrl"] = bad;
+            let env = core_env(&s, lookup);
+            assert_eq!(env["HIKARI_LLM_PROVIDER"], "ollama");
+            assert!(!env.contains_key("HIKARI_LLM_MODEL"));
+            assert!(!env.contains_key("HIKARI_LLM_BASE_URL"));
+            assert!(!env.contains_key("HIKARI_KEY_CUSTOM"));
+            assert_eq!(env["HIKARI_STT_PROVIDER"], "groq");
+            assert_eq!(env["HIKARI_STT_MODEL"], "whisper-large-v3-turbo");
+            assert_eq!(env["HIKARI_TTS_PROVIDER"], "local");
+            assert_eq!(env["HIKARI_ENGINES"], "say");
+            assert_eq!(env["HIKARI_EMBED_MODEL"], "qwen3-embedding:0.6b");
+            assert_eq!(env["HIKARI_KEY_GROQ"], "gsk_secret");
+        }
     }
 
     #[test]
