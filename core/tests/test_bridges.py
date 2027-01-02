@@ -1452,3 +1452,52 @@ async def test_a_turn_that_fails_after_its_opening_words_still_sends_the_written
     reply = await CoreClient(url, timeout_s=20).ask_text("how is my dinner coming along?")
     assert reply.reason == "error"
     assert reply.text == "Oh, the timer is already running for you"
+
+
+async def test_core_client_translates_websocket_disconnects_and_handshake_errors(monkeypatch):
+    """Abrupt WebSocket drops or handshake failures must surface as CoreError so Relay notifies the user
+    instead of dropping the message silently."""
+    from websockets.exceptions import InvalidHandshake
+
+    client = CoreClient("ws://127.0.0.1:1/ws", timeout_s=5)
+    relay = Relay(client)
+
+    async def drop(*_args, **_kwargs):
+        raise ConnectionClosedError(None, None)
+
+    async def bad_handshake(*_args, **_kwargs):
+        raise InvalidHandshake("HTTP 503")
+
+    for fn in (drop, bad_handshake):
+        with monkeypatch.context() as patch:
+            patch.setattr(client, "_hello_only", fn)
+            patch.setattr(client, "_run", fn)
+            patch.setattr(client, "_memory_run", fn)
+
+            with pytest.raises(CoreError):
+                await client.ping()
+            with pytest.raises(CoreError):
+                await client.select_character("hikari", "Hikari", "Persona")
+            with pytest.raises(CoreError):
+                await client.ask_text("hello")
+            with pytest.raises(CoreError):
+                await client.query_memories()
+
+            ch = FakeChannel()
+            await relay.handle(ch, "chat", text="hello")
+            assert ch.sent and "isn't answering right now" in ch.sent[-1]
+
+            await relay.handle(ch, "chat", text="/status")
+            assert "isn't answering" in ch.sent[-1]
+
+
+async def test_core_client_rejects_malformed_json_frame():
+    class BadWS:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return "{not valid json"
+
+    with pytest.raises(CoreError, match="invalid JSON frame"):
+        await CoreClient._collect(BadWS())
